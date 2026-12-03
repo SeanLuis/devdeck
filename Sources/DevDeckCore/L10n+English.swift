@@ -1298,5 +1298,12 @@ extension L10n {
         "Comprobando la firma…": "Checking the signature…",
         "Instalando…": "Installing…",
         "Reiniciando…": "Restarting…",
+        "Avisos en la isla": "Notices on the island",
+        "Cuáles pueden desplegar la isla de arriba. Apagar uno aquí no cambia las notificaciones de macOS ni el historial de alertas.": "Which ones may open the island at the top. Turning one off here does not change macOS notifications or the alert history.",
+        "Memoria, CPU, swap y servidores que se cierran": "Memory, CPU, swap and servers that close",
+        "Cuando esperan tu respuesta, terminan o piden algo": "When they wait for your answer, finish or ask for something",
+        "Cambios de cuenta y límites que se reinician": "Account switches and limits that reset",
+        "Cuando uno llega al 80 % o se supera": "When one reaches 80 % or goes over",
+        "Versiones nuevas y modo juego": "New versions and game mode",
     ]
 }

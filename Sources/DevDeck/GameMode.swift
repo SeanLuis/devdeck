@@ -56,7 +56,7 @@ extension AppModel {
         } else if gameSuggestion != game {
             gameSuggestion = game
             let plan = gamePlanSummary()
-            presentAlert(title: L("Parece que estás jugando a %@", game.name),
+            presentAlert(.app, title: L("Parece que estás jugando a %@", game.name),
                          body: L("Recomendado: activar el modo juego. %@", plan), severity: .info,
                          actionLabel: L("Activar modo juego"), seconds: 45,
                          action: { [weak self] in self?.enterGameMode(because: game) },

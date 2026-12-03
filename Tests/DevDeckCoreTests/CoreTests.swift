@@ -849,3 +849,20 @@ struct CustomRecipeTests {
         #expect(account.windows.first?.percent == 12)
     }
 }
+
+@Suite("Island notices")
+struct IslandAlertsTests {
+    @Test func settingsFromBeforeTheChoiceLetEveryKindThrough() throws {
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"islandMode": "auto"}"#.utf8))
+        for kind in IslandAlertKind.allCases { #expect(settings.islandAlerts.allows(kind)) }
+    }
+
+    @Test func aKindTurnedOffStaysOffAndTheUsersOwnActionIsAlwaysShown() throws {
+        var config = IslandAlertsConfig()
+        config.system = false; config.agents = false; config.accounts = false; config.budgets = false; config.app = false
+        let decoded = try JSONDecoder().decode(IslandAlertsConfig.self, from: JSONEncoder().encode(config))
+        #expect(!decoded.allows(.system))
+        #expect(!decoded.allows(.agents))
+        #expect(decoded.allows(.always))
+    }
+}

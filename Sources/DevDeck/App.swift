@@ -226,7 +226,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func post(title: String, body: String, severity: AlertSeverity = .warning) {
+    func post(_ kind: IslandAlertKind, title: String, body: String, severity: AlertSeverity = .warning) {
         if isBundled && systemAllowed {
             let content = UNMutableNotificationContent()
             content.title = title
@@ -234,7 +234,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         } else if let model = PaletteController.shared.model {
-            model.presentAlert(title: title, body: body, severity: severity)
+            model.presentAlert(kind, title: title, body: body, severity: severity)
         }
     }
 

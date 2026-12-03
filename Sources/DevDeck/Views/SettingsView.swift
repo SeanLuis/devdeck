@@ -240,11 +240,19 @@ struct SettingsView: View {
                         HStack {
                             Toggle("", isOn: $model.settings.notificationsEnabled).labelsHidden().toggleStyle(.switch)
                             Button(L("Enviar prueba")) {
-                                model.notify(title: L("Aviso de prueba"), body: L("Así se ven las alertas de DevDeck."), severity: .info, force: true)
+                                model.notify(.always, title: L("Aviso de prueba"), body: L("Así se ven las alertas de DevDeck."), severity: .info, force: true)
                                 model.refreshNotificationStatus()
                             }
                             .buttonStyle(.bordered)
                         }
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("Avisos en la isla")).font(.system(.callout).weight(.medium))
+                            Text(L("Cuáles pueden desplegar la isla de arriba. Apagar uno aquí no cambia las notificaciones de macOS ni el historial de alertas."))
+                                .font(.caption).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                        }
+                        IslandAlertsList()
                     }
                     row(L("Avisar cuando un agente espera"), L("Cuando Claude Code termina un turno largo o se detiene a preguntar")) {
                         Toggle("", isOn: $model.settings.notifyAgentWaiting).labelsHidden().toggleStyle(.switch)
@@ -528,6 +536,54 @@ struct OwnUsagePanel: View {
             Text(plural(tokens.messages, "%d consulta", "%d consultas")).font(.system(size: 10)).foregroundStyle(Theme.tertiaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The kinds of notice that may open the island, each with its own switch.
+private struct IslandAlertsList: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(spacing: 0) {
+            Divider()
+            item("cpu", L("Sistema"), L("Memoria, CPU, swap y servidores que se cierran"),
+                 $model.settings.islandAlerts.system)
+            Divider().padding(.leading, 30)
+            item("sparkles", L("Agentes"), L("Cuando esperan tu respuesta, terminan o piden algo"),
+                 $model.settings.islandAlerts.agents)
+            Divider().padding(.leading, 30)
+            item("person.2", L("Cuentas"), L("Cambios de cuenta y límites que se reinician"),
+                 $model.settings.islandAlerts.accounts)
+            Divider().padding(.leading, 30)
+            item("chart.pie", L("Presupuestos"), L("Cuando uno llega al 80 % o se supera"),
+                 $model.settings.islandAlerts.budgets)
+            Divider().padding(.leading, 30)
+            item("arrow.down.circle", "DevDeck", L("Versiones nuevas y modo juego"),
+                 $model.settings.islandAlerts.app)
+            Divider()
+        }
+    }
+
+    private func item(_ symbol: String, _ title: String, _ detail: String, _ isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            // Plain symbols, like the sidebar's.
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isOn.wrappedValue ? Theme.secondaryText : Theme.tertiaryText)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(detail).font(.system(size: 11)).foregroundStyle(Theme.secondaryText).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            // Same size and right edge as the other switches in Settings.
+            Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch)
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onTapGesture { isOn.wrappedValue.toggle() }
+        .animation(.easeOut(duration: 0.15), value: isOn.wrappedValue)
     }
 }
 

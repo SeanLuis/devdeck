@@ -458,7 +458,7 @@ final class AppModel {
             let message = cause.map { L("%@ (%@) se cerró. Lo cerró el vigilante de RAM: %@", info.label, info.project, $0) }
                 ?? L("%@ (%@) se cerró y no fue DevDeck. Puedes volver a arrancarlo desde Proyectos.", info.label, info.project)
             pushAlert(AlertEvent(title: L("Servidor cerrado"), message: message, severity: cause == nil ? .info : .warning))
-            notify(title: L("Servidor cerrado"), body: message, severity: cause == nil ? .info : .warning)
+            notify(.system, title: L("Servidor cerrado"), body: message, severity: cause == nil ? .info : .warning)
         }
         expectedExits.formIntersection(Set(snapshot.processes.keys))
     }
@@ -594,7 +594,7 @@ final class AppModel {
         let quiet = gameMode && settings.game.quietAlerts && firing.severity != .critical
         if !headless, !quiet, firing.severity != .info, aiReady {
             let question = L("Saltó la alerta “%@”: %@. ¿Qué la causa y qué me recomiendas hacer?", L(firing.rule.name), firing.message)
-            presentAlert(title: L(firing.rule.name), body: firing.message + (event.actionTaken.map { " — \($0)" } ?? ""), severity: firing.severity,
+            presentAlert(.system, title: L(firing.rule.name), body: firing.message + (event.actionTaken.map { " — \($0)" } ?? ""), severity: firing.severity,
                          actionLabel: L("Ver qué hacer"), seconds: 20,
                          action: { [weak self] in
                              guard let self else { return }
@@ -602,9 +602,9 @@ final class AppModel {
                              self.deckTab = DeckTab.copilot.rawValue
                              self.deckOpen = true
                          })
-            if Notifier.shared.systemAllowed { notify(title: firing.rule.name, body: firing.message, severity: firing.severity) }
+            if Notifier.shared.systemAllowed { notify(.system, title: firing.rule.name, body: firing.message, severity: firing.severity) }
         } else {
-            notify(title: firing.rule.name, body: firing.message + (event.actionTaken.map { " — \($0)" } ?? ""), severity: firing.severity)
+            notify(.system, title: firing.rule.name, body: firing.message + (event.actionTaken.map { " — \($0)" } ?? ""), severity: firing.severity)
         }
 
         let wantsAI = firing.rule.action == .askAI || (firing.severity == .critical && settings.ai.autoDiagnoseOnAlerts)
@@ -625,16 +625,19 @@ final class AppModel {
         store.save(alerts, "alerts.json")
     }
 
-    func notify(title: String, body: String, severity: AlertSeverity = .warning, force: Bool = false) {
+    /// `kind` decides whether it may open the island when macOS notifications are not allowed and it lands there instead.
+    func notify(_ kind: IslandAlertKind, title: String, body: String, severity: AlertSeverity = .warning, force: Bool = false) {
         guard !headless, settings.notificationsEnabled || force else { return }
         if gameMode && settings.game.quietAlerts && severity != .critical && !force { return }
-        Notifier.shared.post(title: title, body: body, severity: severity)
+        Notifier.shared.post(kind, title: title, body: body, severity: severity)
     }
 
     /// In-app alert: shown on the island (or a corner banner if the island is off).
     /// `actionLabel` + `action` turn it into a recommendation the user can accept right there.
-    func presentAlert(title: String, body: String, severity: AlertSeverity, actionLabel: String? = nil, seconds: Double = 7,
+    /// `kind` is what it is about: the user chooses in Settings → Notifications which kinds may open the island.
+    func presentAlert(_ kind: IslandAlertKind, title: String, body: String, severity: AlertSeverity, actionLabel: String? = nil, seconds: Double = 7,
                       action: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
+        guard settings.islandAlerts.allows(kind) else { return }
         // Game mode: only what is critical interrupts.
         if gameMode && settings.game.quietAlerts && severity != .critical { return }
         guard settings.islandMode != "off" || actionLabel != nil else {
@@ -789,7 +792,7 @@ final class AppModel {
         }
         let title = L("El puerto :%d está ocupado", Int(holder.port))
         let body = L("Lo usa %@ (%@). ¿Lo cierro y arranco %@?", holder.processName, holder.groupName, recipe.label)
-        presentAlert(title: title, body: body, severity: .warning, actionLabel: L("Liberar y arrancar"), seconds: 30) { [weak self] in
+        presentAlert(.always, title: title, body: body, severity: .warning, actionLabel: L("Liberar y arrancar"), seconds: 30) { [weak self] in
             Task { await self?.freeAndLaunch(recipe, holders: holders) }
         }
     }
@@ -1129,7 +1132,7 @@ final class AppModel {
                         log("  ↳ \(action.title): \(outcome)")
                     }
                 }
-                notify(title: L("Copiloto IA"), body: result.summary)
+                notify(.system, title: L("Copiloto IA"), body: result.summary)
             }
         } catch {
             aiError = error.localizedDescription
