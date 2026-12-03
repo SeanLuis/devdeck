@@ -109,6 +109,8 @@ struct UpdateCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Its own breathing room from the search field above and the pressure panel below.
+            .padding(.vertical, 6)
         }
     }
 }
