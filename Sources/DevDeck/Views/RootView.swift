@@ -31,6 +31,7 @@ struct RootView: View {
     private func detail(for section: SidebarSection) -> some View {
         switch section {
         case .overview: OverviewView()
+        case .checkup: CheckupView()
         case .memory: MemoryView()
         case .history: HistoryView()
         case .ports: PortsView()
@@ -50,7 +51,7 @@ struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
     private let groups: [(String, [SidebarSection])] = [
-        (L("Sistema"), [.overview, .memory, .history, .load]),
+        (L("Sistema"), [.overview, .checkup, .memory, .history, .load]),
         (L("Desarrollo"), [.ports, .projects, .agents, .caches, .toolkit]),
         (L("Control"), [.rules, .copilot, .settings]),
     ]
@@ -124,6 +125,10 @@ struct Sidebar: View {
             let r = model.swapReport
             if r.thrashing { return "!" }
             return r.swapInRate > 1_048_576 || r.swapOutRate > 1_048_576 ? L("activo") : nil
+        case .checkup:
+            // What the last checkup found and is still ticked, once it is worth a look.
+            let bytes = model.checkupSelectedBytes(disk: true)
+            return bytes >= 1 << 30 ? Fmt.bytes(bytes) : nil
         case .rules:
             let n = model.alerts.filter { $0.severity != .info && Date().timeIntervalSince($0.time) < 3600 }.count
             return n > 0 ? "\(n)" : nil

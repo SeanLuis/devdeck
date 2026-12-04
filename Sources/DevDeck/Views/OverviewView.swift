@@ -15,6 +15,7 @@ struct OverviewView: View {
                     } label: { Label(L("Copiloto"), systemImage: "sparkle.magnifyingglass") }
                         .buttonStyle(.bordered)
                 }
+                CheckupCallout(onOverview: true)
                 HealthHero()
                 Panel(L("Memoria por origen"), symbol: "chart.bar.xaxis") {
                     HStack {

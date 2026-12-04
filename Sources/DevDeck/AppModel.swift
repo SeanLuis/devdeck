@@ -34,13 +34,14 @@ struct CacheReport: Codable {
 }
 
 enum SidebarSection: String, CaseIterable, Identifiable {
-    case overview, memory, history, ports, projects, agents, load, caches, toolkit, rules, copilot, settings
+    case overview, checkup, memory, history, ports, projects, agents, load, caches, toolkit, rules, copilot, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .overview: return L("Resumen")
+        case .checkup: return L("Revisión")
         case .memory: return L("Memoria y swap")
         case .history: return L("Historial")
         case .ports: return L("Puertos")
@@ -58,6 +59,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview: return "gauge.with.dots.needle.50percent"
+        case .checkup: return "stethoscope"
         case .memory: return "memorychip"
         case .history: return "clock.arrow.circlepath"
         case .ports: return "point.3.connected.trianglepath.dotted"
@@ -144,7 +146,19 @@ final class AppModel {
     var projectCaches: [String: [CacheEntry]] = [:]
     var globalCaches: [CacheEntry] = []
     var cacheScanProgress: String?
+    /// 0…1 while a cache scan runs: global caches first, then one share per project.
+    var cacheScanFraction: Double = 0
     var cacheScanDate: Date?
+    // Mac checkup: what it found, what is ticked, and where it is going.
+    var checkupItems: [CheckupItem] = []
+    var checkupSelection: Set<String> = []
+    var checkupProgress: String?
+    var checkupDate: Date?
+    var checkupResult: String?
+    /// Which step of the checkup is running (index into CheckupStep.allCases).
+    var checkupStep: Int = 0
+    /// Docker is installed but not running, so its disk could not be measured.
+    var checkupDockerAsleep = false
 
     // Rules, alerts, launches
     var rules: [Rule]
@@ -930,10 +944,13 @@ final class AppModel {
         if discoveredProjects.isEmpty { await discoverProjects() }
         let projects = projectsList
         cacheScanProgress = L("Cachés globales…")
+        cacheScanFraction = 0
         globalCaches = await CacheScanner.scanGlobal()
+        cacheScanFraction = projects.isEmpty ? 1 : 0.15
         var results: [String: [CacheEntry]] = [:]
         for (index, project) in projects.enumerated() {
             cacheScanProgress = L("Proyecto %@ de %@: %@", "\(index + 1)", "\(projects.count)", project.name)
+            cacheScanFraction = 0.15 + 0.85 * Double(index) / Double(projects.count)
             let entries = await CacheScanner.scanProject(project)
             if !entries.isEmpty {
                 results[project.root] = entries
@@ -941,6 +958,7 @@ final class AppModel {
             }
         }
         projectCaches = results
+        cacheScanFraction = 1
         cacheScanDate = Date()
         cacheScanProgress = nil
         saveCacheReport()
@@ -950,23 +968,31 @@ final class AppModel {
         store.save(CacheReport(date: cacheScanDate ?? Date(), global: globalCaches, projects: projectCaches), "caches.json")
     }
 
-    func clean(_ entry: CacheEntry) async {
-        show(L("Limpiando %@…", L(entry.label)))
+    /// Returns how many bytes it got back. `report: false` leaves the toast and the history to the caller (the checkup).
+    @discardableResult
+    func clean(_ entry: CacheEntry, report: Bool = true) async -> UInt64 {
+        if report { show(L("Limpiando %@…", L(entry.label))) }
         let message = await CacheScanner.clean(entry, env: loginEnv)
+        var after: UInt64 = 0
         if let root = entry.projectRoot {
             if FileManager.default.fileExists(atPath: entry.path) {
+                after = await CacheScanner.size(of: entry.path)
                 if let index = projectCaches[root]?.firstIndex(where: { $0.path == entry.path }) {
-                    projectCaches[root]?[index].sizeBytes = await CacheScanner.size(of: entry.path)
+                    projectCaches[root]?[index].sizeBytes = after
                 }
             } else {
                 projectCaches[root]?.removeAll { $0.path == entry.path }
             }
-        } else if let index = globalCaches.firstIndex(where: { $0.path == entry.path }) {
-            globalCaches[index].sizeBytes = await CacheScanner.size(of: entry.path)
+        } else {
+            after = FileManager.default.fileExists(atPath: entry.path) ? await CacheScanner.size(of: entry.path) : 0
+            if let index = globalCaches.firstIndex(where: { $0.path == entry.path }) { globalCaches[index].sizeBytes = after }
         }
         saveCacheReport()
-        show(message)
-        pushAlert(AlertEvent(title: L("Limpieza"), message: message, severity: .info))
+        if report {
+            show(message)
+            pushAlert(AlertEvent(title: L("Limpieza"), message: message, severity: .info))
+        }
+        return entry.sizeBytes > after ? entry.sizeBytes - after : 0
     }
 
     // MARK: - Rules
