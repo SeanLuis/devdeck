@@ -44,7 +44,7 @@ extension AppModel {
             pushAlert(AlertEvent(title: L("Memoria que solo crece"), message: message, severity: .warning, groupID: leak.id))
             let group = snapshot.group(leak.id)
             let restartable = group.map { $0.kind == .project && !$0.services.isEmpty } ?? false
-            presentAlert(title: L("Memoria que solo crece"), body: message, severity: .warning,
+            presentAlert(.system, title: L("Memoria que solo crece"), body: message, severity: .warning,
                          actionLabel: restartable ? L("Reiniciar %@", leak.name) : L("Ver el historial"), seconds: 25,
                          action: { [weak self] in
                              guard let self else { return }

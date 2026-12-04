@@ -52,7 +52,7 @@ struct RulesView: View {
                         HStack {
                             Text(L("Historial")).font(.headline)
                             Spacer()
-                            Button(L("Probar notificación")) { model.notify(title: L("Prueba"), body: L("Así se ve un aviso de DevDeck"), severity: .info, force: true) }
+                            Button(L("Probar notificación")) { model.notify(.always, title: L("Prueba"), body: L("Así se ve un aviso de DevDeck"), severity: .info, force: true) }
                             Button(L("Borrar historial"), role: .destructive) { model.clearAlerts() }
                         }
                         AlertsList(limit: 100)

@@ -124,8 +124,8 @@ extension AppModel {
                 let title = L("Claude Code necesita tu respuesta")
                 let body = folder.isEmpty ? message : folder + " — " + message
                 pushAlert(AlertEvent(title: title, message: body, severity: .info))
-                presentAlert(title: title, body: body, severity: .info)
-                notify(title: title, body: body, severity: .info)
+                presentAlert(.agents, title: title, body: body, severity: .info)
+                notify(.agents, title: title, body: body, severity: .info)
             } else if event.event != "Notification" {
                 hookWaiting[event.sessionID] = nil
             }
@@ -155,8 +155,8 @@ extension AppModel {
         for request in AgentRequests.pending(base: base) where shownRequests.insert(request.id).inserted {
             let text = describe(request)
             pushAlert(AlertEvent(title: text.title, message: text.body, severity: .info))
-            notify(title: text.title, body: text.body, severity: .info)
-            presentAlert(title: text.title, body: text.body, severity: .warning, actionLabel: L("Aprobar"), seconds: AgentRequests.patience - 10,
+            notify(.agents, title: text.title, body: text.body, severity: .info)
+            presentAlert(.agents, title: text.title, body: text.body, severity: .warning, actionLabel: L("Aprobar"), seconds: AgentRequests.patience - 10,
                          action: { [weak self] in Task { await self?.run(request) } },
                          onDismiss: { AgentRequests.answer(AgentRequestResult(id: request.id, approved: false, done: false, detail: "The person refused."), base: base) })
         }
@@ -246,7 +246,7 @@ extension AppModel {
             let title = L("%@ va con %@", folder, name)
             let body = L("Esta sesión empezó con otra cuenta. Cambia y vuelve a abrirla para que use la suya.")
             pushAlert(AlertEvent(title: title, message: body, severity: .info))
-            presentAlert(title: title, body: body, severity: .warning, actionLabel: L("Cambiar de cuenta"), seconds: 20) { [weak self] in
+            presentAlert(.accounts, title: title, body: body, severity: .warning, actionLabel: L("Cambiar de cuenta"), seconds: 20) { [weak self] in
                 Task { await self?.switchClaudeAccount(wanted) }
             }
         }
@@ -265,8 +265,8 @@ extension AppModel {
             let title = event.reason == .needsInput ? L("Claude Code necesita tu respuesta") : L("Claude Code terminó y espera")
             let body = L("%@ — trabajó %@", place.isEmpty ? "Claude Code" : place, Fmt.duration(since: Date().addingTimeInterval(-event.worked)))
             pushAlert(AlertEvent(title: title, message: body, severity: .info))
-            presentAlert(title: title, body: body, severity: .info)
-            notify(title: title, body: body, severity: .info)
+            presentAlert(.agents, title: title, body: body, severity: .info)
+            notify(.agents, title: title, body: body, severity: .info)
         }
     }
 
@@ -326,8 +326,8 @@ extension AppModel {
             let title = L("La ventana de %@ se reinició", L(window))
             let body = L("%@ vuelve a tener límite disponible.", name)
             pushAlert(AlertEvent(title: title, message: body, severity: .info))
-            presentAlert(title: title, body: body, severity: .info, seconds: 12)
-            notify(title: title, body: body, severity: .info, force: true)
+            presentAlert(.accounts, title: title, body: body, severity: .info, seconds: 12)
+            notify(.accounts, title: title, body: body, severity: .info, force: true)
         }
         if due.waiting != settings.resetNotices {
             settings.resetNotices = due.waiting
@@ -371,15 +371,15 @@ extension AppModel {
                 }
                 let body = L("Cambio automático a %@ (%d%% usado).", to, Int(room.rounded()))
                 pushAlert(AlertEvent(title: title, message: body, severity: .info))
-                presentAlert(title: title, body: body, severity: .info, seconds: 12)
-                notify(title: title, body: body, severity: .info)
+                presentAlert(.accounts, title: title, body: body, severity: .info, seconds: 12)
+                notify(.accounts, title: title, body: body, severity: .info)
             }
             return
         }
         guard suggestedSwitches.insert(suggestion.key).inserted else { return }
         let body = L("%@ tiene margen (%d%%). ¿Cambiar Claude Code a esa cuenta?", to, Int(room.rounded()))
         pushAlert(AlertEvent(title: title, message: body, severity: .info))
-        presentAlert(title: title, body: body, severity: .warning, actionLabel: L("Cambiar de cuenta"), seconds: 25) { [weak self] in
+        presentAlert(.accounts, title: title, body: body, severity: .warning, actionLabel: L("Cambiar de cuenta"), seconds: 25) { [weak self] in
             Task { await self?.switchClaudeAccount(suggestion.to) }
         }
     }
@@ -669,8 +669,8 @@ extension AppModel {
             let message = budgetName(firing.status.budget) + " · " + budgetProgress(firing.status)
             let severity: AlertSeverity = firing.level >= 100 ? .warning : .info
             pushAlert(AlertEvent(title: title, message: message, severity: severity))
-            presentAlert(title: title, body: message, severity: severity)
-            notify(title: title, body: message, severity: severity)
+            presentAlert(.budgets, title: title, body: message, severity: severity)
+            notify(.budgets, title: title, body: message, severity: severity)
         }
     }
 

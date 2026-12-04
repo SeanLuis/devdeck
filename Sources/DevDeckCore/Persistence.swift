@@ -114,6 +114,53 @@ public struct MenuBarConfig: Codable, Hashable, Sendable {
     }
 }
 
+/// What a notice on the island is about, so the user can choose which kinds may open it.
+public enum IslandAlertKind: String, Sendable, CaseIterable {
+    /// Memory, CPU, swap, processes that keep growing, dev servers that close, the copilot's diagnosis.
+    case system
+    /// An agent that waits for an answer, finishes, or asks DevDeck to do something.
+    case agents
+    /// Switching accounts and windows that reset.
+    case accounts
+    case budgets
+    /// DevDeck itself: new versions, game mode.
+    case app
+    /// The answer to something the user just did (a port taken when they start a server): always shown.
+    case always
+}
+
+/// Which kinds of notice may open the island. One turned off still reaches macOS notifications and the history.
+public struct IslandAlertsConfig: Codable, Hashable, Sendable {
+    public var system = true
+    public var agents = true
+    public var accounts = true
+    public var budgets = true
+    public var app = true
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = IslandAlertsConfig()
+        system = try c.decodeIfPresent(Bool.self, forKey: .system) ?? d.system
+        agents = try c.decodeIfPresent(Bool.self, forKey: .agents) ?? d.agents
+        accounts = try c.decodeIfPresent(Bool.self, forKey: .accounts) ?? d.accounts
+        budgets = try c.decodeIfPresent(Bool.self, forKey: .budgets) ?? d.budgets
+        app = try c.decodeIfPresent(Bool.self, forKey: .app) ?? d.app
+    }
+
+    public func allows(_ kind: IslandAlertKind) -> Bool {
+        switch kind {
+        case .system: return system
+        case .agents: return agents
+        case .accounts: return accounts
+        case .budgets: return budgets
+        case .app: return app
+        case .always: return true
+        }
+    }
+}
+
 public struct AppSettings: Codable, Hashable, Sendable {
     public var sampleInterval: Double = 2
     public var historyMinutes: Double = 30
@@ -149,6 +196,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var islandEnabled = true
     /// When the island is on screen: "always" | "auto" (only while something needs attention) | "off".
     public var islandMode = "always"
+    /// Which kinds of notice may open the island.
+    public var islandAlerts = IslandAlertsConfig()
     /// App and agent icons: "color" | "mono" (desaturated) | "symbols" (no logos).
     public var iconStyle = "color"
     public var game = GameSettings()
@@ -190,6 +239,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? d.appearance
         islandEnabled = try c.decodeIfPresent(Bool.self, forKey: .islandEnabled) ?? d.islandEnabled
         islandMode = try c.decodeIfPresent(String.self, forKey: .islandMode) ?? (islandEnabled ? "always" : "off")
+        islandAlerts = try c.decodeIfPresent(IslandAlertsConfig.self, forKey: .islandAlerts) ?? d.islandAlerts
         deckTab = try c.decodeIfPresent(String.self, forKey: .deckTab) ?? d.deckTab
         iconStyle = try c.decodeIfPresent(String.self, forKey: .iconStyle) ?? d.iconStyle
         checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? d.checkForUpdates

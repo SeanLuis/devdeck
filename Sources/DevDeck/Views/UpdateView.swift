@@ -21,7 +21,7 @@ extension AppModel {
                 availableUpdate = latest
                 if settings.skippedVersion == latest.version && !manual { return }
                 if manual { showUpdate = true }
-                else if isNews { presentAlert(title: L("DevDeck %@ disponible", latest.version), body: L("Ábrela desde la barra lateral para ver qué trae y actualizar."), severity: .info) }
+                else if isNews { presentAlert(.app, title: L("DevDeck %@ disponible", latest.version), body: L("Ábrela desde la barra lateral para ver qué trae y actualizar."), severity: .info) }
             } else {
                 availableUpdate = nil
                 if manual { show(L("Ya tienes la última versión (%@)", appVersion)) }
