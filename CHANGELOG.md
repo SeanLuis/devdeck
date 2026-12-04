@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.12
+
+- Checkup: one place that measures what a developer's Mac can get back at once (tool caches, project builds, dependencies, old transcripts and Trash, Docker's build cache and unused images, inactive projects, leftover agent processes, held swap, memory that only grows). Nothing is removed without a click; "Clean what is ticked" asks once with the total, re-checks each item before deleting it, and says what it measured after
+- Checkup is in the sidebar under System, and its card on Overview shows the figure that can be recovered
+- Settings → Notifications → "Notices on the island": choose which kinds of notice may open the island (System, Agents, Accounts, Budgets, DevDeck). Turning a kind off does not change macOS notifications or the alert history, and answers to your own actions are never filtered
+- Account menu in the sidebar no longer jumps when it opens; each account shows its address and its limits on two lines (macOS 14.4 and later)
+- The sidebar's update card has room above it, and the footer's swap figure stays on one line
+
 ## 0.1.11
 
 - The limits of the account in use come from Claude Code itself: it hands them to its status line each time it draws it, and DevDeck keeps them on the way and then draws your usual status line. No request to Anthropic, so the menu bar and the automatic switch follow the account in use at once. Settings → AI; can be turned off, and the status line goes back as it was
