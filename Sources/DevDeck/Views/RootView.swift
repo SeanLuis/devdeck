@@ -176,8 +176,9 @@ struct SidebarFooter: View {
             HStack(spacing: 6) {
                 Circle().fill(Color.pressure(sys.pressure)).frame(width: 6, height: 6)
                 Text(L("Presión %@", L(sys.pressureLabel))).font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
-                Spacer()
+                Spacer(minLength: 6)
                 Text("Swap \(Fmt.bytes(sys.swapUsed))").font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             footerBar("RAM", sys.memPercent / 100)
             footerBar("CPU", sys.cpuPercent / 100)
