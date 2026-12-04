@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.13
+
+- The limit windows read the same everywhere (Agents page, island, menu bar panel): the same figure, the same "runs out" or "resets" line, and the same warning colour
+- A window that has already reset shows "—" and no longer its old percentage
+- Menu bar panel: "Cambiar" opens the other saved accounts inside the agent's card, each with its limits, instead of a menu that floats over the panel
+
 ## 0.1.12
 
 - Checkup: one place that measures what a developer's Mac can get back at once (tool caches, project builds, dependencies, old transcripts and Trash, Docker's build cache and unused images, inactive projects, leftover agent processes, held swap, memory that only grows). Nothing is removed without a click; "Clean what is ticked" asks once with the total, re-checks each item before deleting it, and says what it measured after

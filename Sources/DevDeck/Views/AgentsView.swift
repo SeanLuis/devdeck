@@ -510,6 +510,28 @@ struct AccountSwitchControls: View {
     }
 }
 
+/// What a limit window says about itself, in the same words wherever it is drawn: the Agents page, the island and
+/// the menu bar panel.
+extension UsageWindow {
+    /// Its reset time has passed: the figure read before is no longer true.
+    var hasReset: Bool { resetsAt.map { $0 <= Date() } ?? false }
+
+    /// At the current pace it runs out before it resets.
+    var limitWarns: Bool { !hasReset && (willLast == false || runsOutAt != nil) }
+
+    var limitFigure: String { hasReset ? "—" : "\(Int(percent.rounded()))%" }
+
+    var limitFraction: Double { hasReset ? 0 : percent / 100 }
+
+    var limitDetail: String {
+        if hasReset { return L("ya se reinició; sin lectura nueva") }
+        if let runsOut = runsOutAt { return L("se agota %@", relative(runsOut)) }
+        if willLast == false { return L("se agota antes del reinicio") }
+        guard let resets = resetsAt else { return " " }
+        return L("reinicia %@", relative(resets))
+    }
+}
+
 struct LimitGauge: View {
     let window: UsageWindow
     /// An old reading: drawn faint, and a window that has already reset shows no figure at all.
@@ -517,31 +539,40 @@ struct LimitGauge: View {
     /// Something small beside the window's name (the notice bell).
     var accessory: AnyView?
 
-    private var expired: Bool { window.resetsAt.map { $0 < Date() } ?? false }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 Text(L(window.name)).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.tertiaryText)
                 if let accessory { accessory }
                 Spacer(minLength: 2)
-                Text(expired ? "—" : "\(Int(window.percent.rounded()))%").font(.system(size: 12).monospacedDigit())
+                Text(window.limitFigure).font(.system(size: 12).monospacedDigit())
             }
-            UsageBar(fraction: expired ? 0 : window.percent / 100, tint: Theme.level(window.percent / 100))
-            Text(detail).font(.system(size: 10)).foregroundStyle(warns ? Theme.warning : Theme.tertiaryText).lineLimit(1)
+            UsageBar(fraction: window.limitFraction, tint: Theme.level(window.percent / 100))
+            Text(window.limitDetail).font(.system(size: 10)).foregroundStyle(window.limitWarns ? Theme.warning : Theme.tertiaryText).lineLimit(1)
         }
         .frame(width: 128)
-        .opacity(stale || expired ? 0.5 : 1)
+        .opacity(stale || window.hasReset ? 0.5 : 1)
     }
+}
 
-    private var warns: Bool { !expired && (window.willLast == false || window.runsOutAt != nil) }
+/// The same gauge in a narrow column, for the island and the menu bar panel, where three share one row.
+struct CompactLimitGauge: View {
+    let window: UsageWindow
+    var stale = false
 
-    private var detail: String {
-        if expired { return L("ya se reinició; sin lectura nueva") }
-        if let runsOut = window.runsOutAt { return L("se agota %@", relative(runsOut)) }
-        if window.willLast == false { return L("se agota antes del reinicio") }
-        guard let resets = window.resetsAt else { return " " }
-        return L("reinicia %@", relative(resets))
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(L(window.name)).font(.system(size: 10, weight: .medium)).opacity(0.5)
+                Spacer(minLength: 2)
+                Text(window.limitFigure).font(.system(size: 11).monospacedDigit())
+            }
+            UsageBar(fraction: window.limitFraction, tint: Theme.level(window.percent / 100))
+            Text(window.limitDetail).font(.system(size: 9)).foregroundStyle(window.limitWarns ? Theme.warning : Color.primary.opacity(0.45))
+                .lineLimit(1).minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity)
+        .opacity(stale || window.hasReset ? 0.5 : 1)
     }
 }
 

@@ -359,19 +359,7 @@ struct AccountsBoard: View {
                             .font(.system(size: 11).monospacedDigit()).opacity(0.6)
                     } else {
                         HStack(spacing: 12) {
-                            ForEach(account.windows.prefix(3)) { window in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text(L(window.name)).font(.system(size: 10, weight: .medium)).opacity(0.5)
-                                        Spacer(minLength: 2)
-                                        Text("\(Int(window.percent.rounded()))%").font(.system(size: 11).monospacedDigit())
-                                    }
-                                    UsageBar(fraction: window.percent / 100, tint: Theme.level(window.percent / 100))
-                                    Text(window.willLast == false ? L("se agota antes del reinicio") : window.resetsAt.map { L("reinicia %@", relative($0)) } ?? " ")
-                                        .font(.system(size: 9)).foregroundStyle(window.willLast == false ? Theme.warning : Color.primary.opacity(0.45)).lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
+                            ForEach(account.windows.prefix(3)) { window in CompactLimitGauge(window: window, stale: account.isStale()) }
                         }
                     }
                 }

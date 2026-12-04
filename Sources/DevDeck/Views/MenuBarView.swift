@@ -207,9 +207,12 @@ struct MenuBarView: View {
     }
 }
 
-/// The agent accounts in use, one card per agent, with a selector to change to another saved account.
+/// The agent accounts in use, one card per agent. "Cambiar" opens the other saved accounts inside the card, each with
+/// the same limits the Agents page shows, instead of a menu that floats over the panel.
 struct MenuBarAccounts: View {
     @Environment(AppModel.self) private var model
+    /// The agent whose other accounts are open. `--accounts-open` starts with them open, for the snapshots.
+    @State private var choosing: String? = CommandLine.arguments.contains("--accounts-open") ? "Claude Code" : nil
 
     var body: some View {
         let agents = ["Claude Code", "Codex"].filter { agent in model.accounts.accounts(of: agent).contains(where: \.active) }
@@ -238,6 +241,7 @@ struct MenuBarAccounts: View {
         if let active = all.first(where: \.active) {
             // Accounts DevDeck can switch to: its own saved ones, or the ones claude-swap manages.
             let others = all.filter { !$0.active && ($0.vaultID != nil || ($0.number != nil && model.accounts.switcherPath != nil)) }
+            let open = choosing == agent && !others.isEmpty
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     AgentIcon(name: agent, size: 18)
@@ -246,52 +250,66 @@ struct MenuBarAccounts: View {
                     if model.switchingAccount != nil {
                         ProgressView().controlSize(.small)
                     } else if !others.isEmpty {
-                        Menu {
-                            ForEach(others) { account in
-                                Button { Task { await model.switchClaudeAccount(account) } } label: {
-                                    Text((account.alias ?? account.email) + "  ·  " + room(account))
-                                }
+                        Button { choosing = open ? nil : agent } label: {
+                            HStack(spacing: 3) {
+                                Text(L("Cambiar")).font(.system(size: 11, weight: .medium))
+                                Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold))
                             }
-                        } label: {
-                            Text(L("Cambiar")).font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.secondaryText)
+                            .contentShape(Rectangle())
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
+                        .buttonStyle(.plain)
                         .help(L("Cambiar %@ a otra cuenta guardada", agent))
                     }
                 }
-                ForEach(["5 h", "7 días"], id: \.self) { name in
-                    if let window = active.windows.first(where: { $0.name == name }) { bar(window) }
-                }
+                // The same windows, in the same order and with the same words as the Agents page.
+                ForEach(active.windows.prefix(3)) { window in bar(window, stale: active.isStale()) }
                 if active.windows.isEmpty, let note = active.note {
                     Text(L(note)).font(.system(size: 10)).foregroundStyle(Theme.tertiaryText)
                 }
+                if open {
+                    ForEach(others) { account in
+                        Divider().overlay(Theme.ink(0.05))
+                        other(account)
+                    }
+                }
             }
         }
     }
 
-    /// "5 h 12% · 7 días 40%" for an account in the selector.
-    private func room(_ account: AgentAccount) -> String {
-        let parts = ["5 h", "7 días"].compactMap { name in
-            account.percentNow(name).map { L(name) + " " + "\(Int($0.rounded()))%" }
+    /// A saved account to change to: who it is, how much room it has, and the button that makes it the one in use.
+    private func other(_ account: AgentAccount) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(account.alias ?? account.email).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Button(L("Usar")) {
+                    choosing = nil
+                    Task { await model.switchClaudeAccount(account) }
+                }
+                .buttonStyle(.bordered).controlSize(.small).disabled(model.switchingAccount != nil)
+            }
+            if account.windows.isEmpty {
+                Text(L("Límites sin leer todavía")).font(.system(size: 10)).foregroundStyle(Theme.tertiaryText)
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(account.windows.prefix(3)) { window in CompactLimitGauge(window: window, stale: account.isStale()) }
+                }
+            }
         }
-        return parts.isEmpty ? L("sin lectura") : parts.joined(separator: " · ")
     }
 
-    private func bar(_ window: UsageWindow) -> some View {
-        let expired = (window.resetsAt ?? .distantFuture) <= Date()
-        let percent = expired ? 0 : window.percent
-        return VStack(alignment: .leading, spacing: 3) {
+    private func bar(_ window: UsageWindow, stale: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(L(window.name)).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.tertiaryText)
                 Spacer()
-                if let resets = window.resetsAt, !expired {
-                    Text(L("reinicia %@", relative(resets))).font(.system(size: 10)).foregroundStyle(Theme.tertiaryText)
-                }
-                Text(expired ? "—" : "\(Int(percent.rounded()))%").font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Theme.level(percent / 100) == Theme.tint ? Color.primary : Theme.level(percent / 100))
+                Text(window.limitDetail).font(.system(size: 10)).foregroundStyle(window.limitWarns ? Theme.warning : Theme.tertiaryText).lineLimit(1)
+                Text(window.limitFigure).font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Theme.level(window.limitFraction) == Theme.tint ? Color.primary : Theme.level(window.limitFraction))
             }
-            UsageBar(fraction: percent / 100, tint: Theme.level(percent / 100))
+            UsageBar(fraction: window.limitFraction, tint: Theme.level(window.limitFraction))
         }
+        .opacity(stale || window.hasReset ? 0.5 : 1)
     }
 }
