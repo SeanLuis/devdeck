@@ -1,6 +1,6 @@
 cask "devdeck" do
-  version "0.1.12"
-  sha256 "36a303e4659d9b8f885ecd03ee116c1521c7b1ba62ad812971ddf01a2a7192f5"
+  version "0.1.13"
+  sha256 "3a56433359ad7a72ea960685901b78a15a481ced3046dd04b14ac487bb570317"
 
   url "https://github.com/SeanLuis/devdeck/releases/download/v#{version}/DevDeck.zip"
   name "DevDeck"
