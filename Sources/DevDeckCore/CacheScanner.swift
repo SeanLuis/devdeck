@@ -172,7 +172,6 @@ public enum CacheScanner {
             .init(path: "\(h)/.cargo/registry", label: "Cargo registry", kind: .toolCache, note: "Crates descargados", regenerate: "cargo build", method: .deleteContents, safe: true),
             .init(path: "\(h)/.gradle/caches", label: "Gradle", kind: .toolCache, note: "Caché de Gradle", regenerate: "Gradle build", method: .deleteContents, safe: true),
             .init(path: "\(h)/Library/Developer/Xcode/DerivedData", label: "Xcode DerivedData", kind: .toolCache, note: "Builds intermedios de Xcode", regenerate: "Rebuild en Xcode", method: .deleteContents, safe: true),
-            .init(path: "\(h)/Library/Developer/CoreSimulator", label: "Simuladores iOS", kind: .toolCache, note: "Borra solo simuladores no disponibles", regenerate: "—", method: .command(["xcrun", "simctl", "delete", "unavailable"]), safe: true),
             .init(path: "\(h)/Library/Caches/ms-playwright", label: "Playwright", kind: .toolCache, note: "Navegadores de Playwright", regenerate: "npx playwright install", method: .deleteContents, safe: true),
             .init(path: "\(h)/.cache/puppeteer", label: "Puppeteer", kind: .toolCache, note: "Navegadores de Puppeteer", regenerate: "Se descarga al usarlo", method: .deleteContents, safe: true),
             .init(path: "\(h)/.cache/huggingface", label: "Hugging Face", kind: .toolCache, note: "Modelos descargados (pesados de volver a bajar)", regenerate: "Se descargan de nuevo", method: .deleteContents, safe: false),

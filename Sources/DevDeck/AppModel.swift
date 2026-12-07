@@ -34,7 +34,7 @@ struct CacheReport: Codable {
 }
 
 enum SidebarSection: String, CaseIterable, Identifiable {
-    case overview, checkup, memory, history, ports, projects, agents, load, caches, toolkit, rules, copilot, settings
+    case overview, checkup, memory, history, ports, projects, agents, load, caches, xcode, toolkit, rules, copilot, settings
 
     var id: String { rawValue }
 
@@ -49,6 +49,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .agents: return L("Agentes de IA")
         case .load: return L("Carga por origen")
         case .caches: return L("Cachés y disco")
+        case .xcode: return "Xcode"
         case .toolkit: return L("Herramientas")
         case .rules: return L("Límites y alertas")
         case .copilot: return L("Copiloto IA")
@@ -67,6 +68,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .agents: return "cpu"
         case .load: return "flame"
         case .caches: return "internaldrive"
+        case .xcode: return "hammer"
         case .toolkit: return "wrench.and.screwdriver"
         case .rules: return "bell.badge"
         case .copilot: return "sparkles"
@@ -159,6 +161,11 @@ final class AppModel {
     var checkupStep: Int = 0
     /// Docker is installed but not running, so its disk could not be measured.
     var checkupDockerAsleep = false
+    // Xcode: simulators, runtimes and the folders it fills. nil until Xcode is found.
+    var xcodeInstall: XcodeInstall?
+    var xcodeReport: XcodeReport?
+    var xcodeScanProgress: String?
+    var xcodeAvailable: Bool { xcodeInstall != nil }
 
     // Rules, alerts, launches
     var rules: [Rule]
@@ -294,6 +301,10 @@ final class AppModel {
             globalCaches = report.global
             cacheScanDate = report.date
         }
+        if let report = store.load("xcode.json", as: XcodeReport.self) {
+            xcodeReport = report
+            xcodeInstall = report.install
+        }
     }
 
     // MARK: - Lifecycle
@@ -316,6 +327,12 @@ final class AppModel {
             self.loginEnv = env
             self.dockerPath = DockerProbe.dockerBinary(env: env)
             self.refreshProviders()
+            Task { [weak self] in
+                guard let self else { return }
+                self.xcodeInstall = await XcodeProbe.detect(env: env)
+                if self.xcodeInstall == nil { self.xcodeReport = nil; self.store.remove("xcode.json") }
+                else { await self.refreshXcode(onlyIfStale: true) }
+            }
             Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.refreshAgentUsage()
@@ -345,6 +362,7 @@ final class AppModel {
             }
             while !Task.isCancelled {
                 await self.refreshDocker()
+                await self.refreshXcodeSimulators()
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         })
@@ -395,6 +413,8 @@ final class AppModel {
         projectCaches = data.projectCaches
         globalCaches = data.globalCaches
         cacheScanDate = Date().addingTimeInterval(-1800)
+        xcodeReport = XcodeProbe.demoReport()
+        xcodeInstall = xcodeReport?.install
         alerts = data.alerts
         availableProviders = AIProvider.allCases
         settings.ai.provider = .claudeCode
@@ -966,6 +986,66 @@ final class AppModel {
 
     func saveCacheReport() {
         store.save(CacheReport(date: cacheScanDate ?? Date(), global: globalCaches, projects: projectCaches), "caches.json")
+    }
+
+    // MARK: - Xcode
+
+    /// Measures simulators, runtimes and folders. Only when Xcode is there; nothing is changed.
+    func refreshXcode(onlyIfStale: Bool = false) async {
+        guard let install = xcodeInstall, xcodeScanProgress == nil, !demo else { return }
+        if onlyIfStale, let date = xcodeReport?.date, Date().timeIntervalSince(date) < 6 * 3600 { return }
+        xcodeScanProgress = L("Simuladores…")
+        let simulators = await XcodeProbe.simulators(env: loginEnv) ?? []
+        let runtimes = await XcodeProbe.runtimes(env: loginEnv) ?? []
+        xcodeScanProgress = L("Carpetas de Xcode…")
+        let folders = await XcodeProbe.folders()
+        xcodeReport = XcodeReport(date: Date(), install: install, simulators: simulators, runtimes: runtimes, folders: folders)
+        store.save(xcodeReport, "xcode.json")
+        xcodeScanProgress = nil
+    }
+
+    /// Only the simulator list (one quick simctl call): booted or shut down shows within seconds, without measuring folders again.
+    func refreshXcodeSimulators() async {
+        guard xcodeInstall != nil, xcodeScanProgress == nil, !demo, var report = xcodeReport else { return }
+        guard let simulators = await XcodeProbe.simulators(env: loginEnv) else { return }
+        if simulators != report.simulators {
+            report.simulators = simulators
+            xcodeReport = report
+        }
+    }
+
+    /// Processes of Xcode and its simulators, from the last sample.
+    var xcodeProcesses: [ProcessRecord] {
+        snapshot.processes.values.filter { XcodeProbe.isXcodeProcess(path: $0.executablePath, name: $0.name) }
+            .sorted { $0.memoryBytes > $1.memoryBytes }
+    }
+
+    func xcodeAction(_ title: String, _ work: () async -> Bool) async {
+        show(L("%@…", title))
+        let ok = await work()
+        if ok {
+            show(L("Hecho: %@", title))
+            pushAlert(AlertEvent(title: "Xcode", message: title, severity: .info))
+        } else {
+            show(L("No se pudo: %@", title))
+        }
+        // The list reflects the change right away; the slow folder measurement follows on its own.
+        await refreshXcodeSimulators()
+        Task { await refreshXcode() }
+    }
+
+    /// Deletes a folder entry or empties a whole folder; says how much came back.
+    @discardableResult
+    func cleanXcode(path: String, label: String, whole: Bool) async -> UInt64 {
+        let before = await CacheScanner.size(of: path)
+        let ok = whole ? XcodeProbe.empty(path) == 0 : XcodeProbe.remove(path)
+        let after = FileManager.default.fileExists(atPath: path) ? await CacheScanner.size(of: path) : 0
+        let freed = before > after ? before - after : 0
+        let message = ok ? L("Borrado %@ (%@)", label, Fmt.bytes(freed)) : L("No se pudo borrar %@", label)
+        show(message)
+        pushAlert(AlertEvent(title: "Xcode", message: message, severity: ok ? .info : .warning))
+        await refreshXcode()
+        return freed
     }
 
     /// Returns how many bytes it got back. `report: false` leaves the toast and the history to the caller (the checkup).

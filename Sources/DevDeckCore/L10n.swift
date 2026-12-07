@@ -86,6 +86,8 @@ extension L10n {
         keys += Rule.defaults.map(\.name)
         keys += CacheScanner.patterns.map(\.note)
         for definition in CacheScanner.globalDefinitions { keys += [definition.label, definition.note, definition.regenerate] }
+        for folder in XcodeProbe.folderDefinitions { keys += [folder.note, folder.regenerate] }
+        keys += ["Simulador", "Servicio de simuladores", "Indexado y autocompletado", "Compilación", "Interface Builder", "Depurador", "Previews"]
         keys += ["Se vuelve a generar con el build", "Se regenera solo en el próximo dev/build"]
         keys += ["crítica", "alta", "normal", "5 h", "7 días", "créditos ilimitados", "templado", "caliente", "Propias",
                  "sesión caducada: vuelve a iniciar sesión", "sin conexión", "sin credenciales guardadas", "se actualizará cuando uses Claude Code",

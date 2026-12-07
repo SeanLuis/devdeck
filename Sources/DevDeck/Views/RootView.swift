@@ -39,6 +39,7 @@ struct RootView: View {
         case .agents: AgentsView()
         case .load: LoadView()
         case .caches: CachesView()
+        case .xcode: XcodeView()
         case .toolkit: ToolkitView()
         case .rules: RulesView()
         case .copilot: CopilotView()
@@ -52,7 +53,7 @@ struct Sidebar: View {
 
     private let groups: [(String, [SidebarSection])] = [
         (L("Sistema"), [.overview, .checkup, .memory, .history, .load]),
-        (L("Desarrollo"), [.ports, .projects, .agents, .caches, .toolkit]),
+        (L("Desarrollo"), [.ports, .projects, .agents, .caches, .xcode, .toolkit]),
         (L("Control"), [.rules, .copilot, .settings]),
     ]
 
@@ -78,7 +79,7 @@ struct Sidebar: View {
                             .padding(.horizontal, 16)
                             .padding(.top, 12)
                             .padding(.bottom, 4)
-                        ForEach(sections) { section in
+                        ForEach(sections.filter { $0 != .xcode || model.xcodeAvailable }) { section in
                             SidebarRow(section: section, selected: (model.selectedSection ?? .overview) == section, badge: badge(for: section))
                                 .onTapGesture { model.selectedSection = section }
                         }
@@ -125,6 +126,9 @@ struct Sidebar: View {
             let r = model.swapReport
             if r.thrashing { return "!" }
             return r.swapInRate > 1_048_576 || r.swapOutRate > 1_048_576 ? L("activo") : nil
+        case .xcode:
+            let n = model.xcodeReport?.simulators.filter(\.isBooted).count ?? 0
+            return n > 0 ? "\(n)" : nil
         case .checkup:
             // What the last checkup found and is still ticked, once it is worth a look.
             let bytes = model.checkupSelectedBytes(disk: true)

@@ -7,6 +7,7 @@ struct CheckupItem: Identifiable {
         case cache(CacheEntry)
         case dockerBuildCache
         case dockerImages
+        case xcode(XcodeCheckupItem.Action)
         case leftover(AgentLeftover)
         case swap(SwapReliefOption)
         case restartLeak(groupID: String)
@@ -29,13 +30,14 @@ struct CheckupItem: Identifiable {
 
 /// The checkup's steps, in order, for the progress shown while it runs.
 enum CheckupStep: Int, CaseIterable {
-    case caches, projects, docker, memory
+    case caches, projects, docker, xcode, memory
 
     var title: String {
         switch self {
         case .caches: return L("Cachés y builds")
         case .projects: return L("Proyectos sin actividad")
         case .docker: return "Docker"
+        case .xcode: return "Xcode"
         case .memory: return L("Memoria y procesos")
         }
     }
@@ -45,6 +47,7 @@ enum CheckupStep: Int, CaseIterable {
         case .caches: return "internaldrive"
         case .projects: return "folder.badge.questionmark"
         case .docker: return "cube.transparent"
+        case .xcode: return "hammer"
         case .memory: return "memorychip"
         }
     }
@@ -58,7 +61,8 @@ extension AppModel {
         switch checkupStep {
         case 0: return 0.8 * cacheScanFraction
         case 1: return 0.85
-        case 2: return 0.92
+        case 2: return 0.9
+        case 3: return 0.94
         default: return 0.97
         }
     }
@@ -72,6 +76,7 @@ extension CheckupGroup {
         case .dependencies: return L("Dependencias")
         case .history: return L("Historial y papelera")
         case .docker: return "Docker"
+        case .xcode: return "Xcode"
         case .abandoned: return L("Proyectos sin actividad")
         case .leftovers: return L("Procesos que dejaron los agentes")
         case .swap: return L("Swap retenido")
@@ -86,6 +91,7 @@ extension CheckupGroup {
         case .dependencies: return L("Para volver a trabajar en ese proyecto hay que reinstalarlas.")
         case .history: return L("Transcripciones viejas de los agentes y la papelera. No se recuperan.")
         case .docker: return L("La caché de build se regenera sola; las imágenes sin usar se vuelven a descargar o construir. Los volúmenes no se tocan.")
+        case .xcode: return L("Simuladores que Xcode ya no puede arrancar y cachés que vuelven solas se marcan. Runtimes sin simuladores, simuladores sin usar, símbolos de dispositivos y archives se listan sin marcar: cada uno es una descarga de varios GB o trabajo que no vuelve.")
         case .abandoned: return L("Sin commits ni cambios en más de 90 días. Sus builds y dependencias vuelven con un install cuando retomes el proyecto.")
         case .leftovers: return L("Siguen abiertos aunque su agente ya terminó. Los que escuchan en un puerto no se marcan.")
         case .swap: return L("macOS solo devuelve esa memoria si la app o el servidor se cierra o se reinicia.")
@@ -100,6 +106,7 @@ extension CheckupGroup {
         case .dependencies: return "cube"
         case .history: return "clock.arrow.circlepath"
         case .docker: return "cube.transparent"
+        case .xcode: return "hammer"
         case .abandoned: return "folder.badge.questionmark"
         case .leftovers: return "terminal"
         case .swap: return "memorychip"
@@ -149,6 +156,12 @@ extension AppModel {
 
         checkupItems = buildCheckupItems(docker: docker, groups: [.docker])
         checkupStep = 3
+        if xcodeAvailable {
+            checkupProgress = "Xcode…"
+            await refreshXcode()
+            checkupItems = buildCheckupItems(docker: docker, groups: [.docker, .xcode])
+        }
+        checkupStep = 4
         checkupProgress = L("Memoria y procesos…")
         checkupItems = buildCheckupItems(docker: docker)
         checkupSelection = Set(checkupItems.filter { $0.preselected && $0.selectable }.map(\.id))
@@ -188,6 +201,12 @@ extension AppModel {
             if docker.volumesSize > 0 {
                 items.append(CheckupItem(id: "docker:volumes", group: .docker, title: L("Volúmenes"), detail: L("Pueden tener datos de tus bases de datos"),
                                          bytes: docker.volumesSize, note: L("Solo informativo"), preselected: false, action: .none))
+            }
+        }
+        if let report = xcodeReport, wanted(.xcode) {
+            for item in CheckupRules.xcodeItems(report) {
+                items.append(CheckupItem(id: item.id, group: .xcode, title: item.title, detail: item.detail, bytes: item.bytes,
+                                         note: item.note, preselected: item.preselected, action: .xcode(item.action)))
             }
         }
         for leftover in agentLeftovers() where wanted(.leftovers) {
@@ -238,6 +257,16 @@ extension AppModel {
                 if case .dockerBuildCache = item.action { ok = await DockerDisk.pruneBuildCache(docker: path, env: loginEnv) }
                 else { ok = await DockerDisk.pruneUnusedImages(docker: path, env: loginEnv) }
                 if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
+            case .xcode(let action):
+                let ok: Bool
+                switch action {
+                case .deleteUnavailable: ok = await XcodeProbe.deleteUnavailable(env: loginEnv)
+                case .deleteRuntime(let runtime): ok = await XcodeProbe.deleteRuntime(runtime.id, env: loginEnv)
+                case .deleteSimulator(let sim): ok = await XcodeProbe.delete(sim.udid, env: loginEnv)
+                case .empty(let path, _): ok = XcodeProbe.empty(path) == 0
+                case .remove(let path, _): ok = XcodeProbe.remove(path)
+                }
+                if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
             case .leftover(let leftover):
                 leftovers.append(leftover); done.insert(item.id)
             case .swap(let option):
@@ -258,6 +287,7 @@ extension AppModel {
             checkupProgress = L("Liberando swap…")
             await applySwapRelief(swaps)
         }
+        if chosen.contains(where: { if case .xcode = $0.action { return true } else { return false } }) { await refreshXcode() }
         var parts: [String] = []
         if disk > 0 { parts.append(L("%@ de disco", Fmt.bytes(disk))) }
         if memory > 0 { parts.append(L("unos %@ de memoria", Fmt.bytes(memory))) }
@@ -353,7 +383,7 @@ private struct CheckupGroupGrid: View {
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], spacing: 12) {
-            ForEach(CheckupGroup.allCases, id: \.self) { group in
+            ForEach(CheckupGroup.allCases.filter { $0 != .xcode || model.xcodeAvailable }, id: \.self) { group in
                 let live = model.liveCheckup(group)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -405,8 +435,11 @@ extension AppModel {
         case .docker:
             let items = checkupItems.filter { $0.group == .docker }
             return (items.reduce(0) { $0 + $1.bytes }, items.count, checkupStep < 2 ? .pending : checkupStep == 2 ? .measuring : .done)
+        case .xcode:
+            let items = checkupItems.filter { $0.group == .xcode }
+            return (items.reduce(0) { $0 + $1.bytes }, items.count, checkupStep < 3 ? .pending : checkupStep == 3 ? .measuring : .done)
         case .leftovers, .swap, .leaks:
-            return (0, 0, checkupStep < 3 ? .pending : .measuring)
+            return (0, 0, checkupStep < 4 ? .pending : .measuring)
         }
     }
 }

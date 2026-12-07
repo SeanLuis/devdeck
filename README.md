@@ -42,6 +42,7 @@ DevDeck makes that attribution. It is designed for a typical development machine
 | **Ports** | Every listening port with the project, dev server (Next.js, Vite, tsx…) and Docker container behind it. Open, restart or stop. |
 | **Projects** | Running and discovered projects: services, ports, memory over time, containers, caches, `package.json` scripts, remembered commands and logs. |
 | **Caches and disk** | `.next`, `node_modules`, `.turbo`, `target`, `.venv`… per project, plus global caches (npm, pnpm, uv, Homebrew, Xcode, Playwright…), each cleaned the right way. |
+| **Xcode** | Only when Xcode is installed: every simulator with its runtime, state and size (boot, shut down, erase, delete, delete the unavailable ones), the simulator runtimes with the ones no simulator uses, DerivedData per project, the device symbols of every iPhone you connected, Archives, documentation and the other folders Xcode fills, plus Xcode's live processes. The checkup counts it all. |
 | **Tools** | Cleanup and maintenance commands for Docker, npm, pnpm, bun, yarn, uv, pip, Gradle, Homebrew and Xcode, only for what you have installed. |
 | **Limits and alerts** | Rules with "sustained for N seconds" and cooldown: notify, kill, restart, or ask the AI for a diagnosis. Alerts come with a recommendation: one click asks the copilot what to do. |
 

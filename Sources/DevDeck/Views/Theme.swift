@@ -218,6 +218,42 @@ extension ButtonStyle where Self == PillButtonStyle {
     static func pill(prominent: Bool, tint: Color = .primary) -> PillButtonStyle { PillButtonStyle(prominent: prominent, tint: tint) }
 }
 
+/// Small square icon button for row actions: visible at rest, lighter on hover, darker while pressed.
+struct IconButtonStyle: ButtonStyle {
+    var tint: Color = .primary
+
+    func makeBody(configuration: Configuration) -> some View {
+        IconButtonBody(configuration: configuration, tint: tint)
+    }
+
+    private struct IconButtonBody: View {
+        let configuration: Configuration
+        let tint: Color
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint == .primary ? Theme.ink(0.85) : tint)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Theme.ink(configuration.isPressed ? 0.18 : hovering ? 0.12 : 0.07))
+                )
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.ink(0.10), lineWidth: 1))
+                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                .onHover { hovering = $0 }
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+extension ButtonStyle where Self == IconButtonStyle {
+    static var icon: IconButtonStyle { IconButtonStyle() }
+    static func icon(tint: Color) -> IconButtonStyle { IconButtonStyle(tint: tint) }
+}
+
 /// Keycap like ⌘K / ↵.
 struct Keycap: View {
     let text: String
