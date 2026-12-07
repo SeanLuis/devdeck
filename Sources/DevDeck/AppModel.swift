@@ -1034,6 +1034,26 @@ final class AppModel {
         Task { await refreshXcode() }
     }
 
+    /// Runs one Xcode cleanup action; true when it went through.
+    func performXcode(_ action: XcodeCheckupItem.Action) async -> Bool {
+        switch action {
+        case .deleteUnavailable: return await XcodeProbe.deleteUnavailable(env: loginEnv)
+        case .deleteRuntime(let runtime): return await XcodeProbe.deleteRuntime(runtime.id, env: loginEnv)
+        case .deleteSimulator(let sim): return await XcodeProbe.delete(sim.udid, env: loginEnv)
+        case .empty(let path, _): return XcodeProbe.empty(path) == 0
+        case .remove(let path, _): return XcodeProbe.remove(path)
+        }
+    }
+
+    /// Carries out a recommendation: every action in turn, then a fresh measurement.
+    func applyXcodeAdvice(_ advice: XcodeAdvice) async {
+        await xcodeAction(advice.title) {
+            var ok = true
+            for action in advice.actions where !(await performXcode(action)) { ok = false }
+            return ok
+        }
+    }
+
     /// Deletes a folder entry or empties a whole folder; says how much came back.
     @discardableResult
     func cleanXcode(path: String, label: String, whole: Bool) async -> UInt64 {

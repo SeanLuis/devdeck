@@ -20,6 +20,7 @@ struct XcodeView: View {
                 XcodeIntro()
                 if let report {
                     summary(report)
+                    XcodeAdvicePanel(report: report)
                     XcodeProcessesPanel()
                     XcodeSimulatorsPanel(report: report)
                     XcodeRuntimesPanel(report: report)
@@ -193,6 +194,109 @@ private struct XcodeIntro: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glass(cornerRadius: 12)
+    }
+}
+
+// MARK: - Advice
+
+/// What to delete, what to think about, what to leave: the report read for the user.
+private struct XcodeAdvicePanel: View {
+    @Environment(AppModel.self) private var model
+    let report: XcodeReport
+    @AppStorage("xcode.open.advice") private var open = true
+    @State private var showKeep = false
+
+    var body: some View {
+        let advice = XcodeAdvisor.advice(report)
+        let safe = advice.filter { $0.level == .safe }
+        let safeBytes = safe.reduce(0) { $0 + $1.bytes }
+        if !advice.isEmpty {
+            Panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    PanelTitle(L("Recomendaciones"), help: L("DevDeck lee lo que hay y lo reparte en tres grupos.\n\nBórralo: se regenera solo o nada lo usa; borrarlo no te quita nada.\nTú decides: borrarlo ahorra sitio pero cuesta algo (datos de un simulador, tiempo de compilación). Depende de lo que hagas.\nDéjalo: no vuelve o está en uso. Mejor no tocarlo.\n\nCada botón pide confirmación y explica qué pasa."),
+                               summary: safe.isEmpty ? L("Nada que borrar sin pensarlo") : L("%@ se pueden borrar sin miedo", Fmt.bytes(safeBytes)), open: $open)
+                    if open {
+                        if !safe.isEmpty {
+                            HStack(spacing: 8) {
+                                Text(L("Lo seguro suma %@. Puedes borrarlo todo de una vez o ir línea a línea.", Fmt.bytes(safeBytes)))
+                                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                                Spacer()
+                                KillButton(title: L("¿Borrar todo lo seguro (%@)?", Fmt.bytes(safeBytes)),
+                                           message: safe.map(\.title).joined(separator: "\n"),
+                                           label: L("Borrar lo seguro (%@)", Fmt.bytes(safeBytes))) {
+                                    for item in safe { await model.applyXcodeAdvice(item) }
+                                }
+                            }
+                        }
+                        ForEach(AdviceLevel.allCases, id: \.self) { level in
+                            let items = advice.filter { $0.level == level }
+                            if !items.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: symbol(level)).font(.system(size: 11, weight: .semibold)).foregroundStyle(color(level))
+                                        Text(title(level)).font(.system(size: 12, weight: .semibold)).foregroundStyle(color(level))
+                                        Text(Fmt.bytes(items.reduce(0) { $0 + $1.bytes })).font(.caption.monospacedDigit()).foregroundStyle(Theme.tertiaryText)
+                                        if level == .keep {
+                                            Spacer()
+                                            Button(showKeep ? L("Ocultar") : L("Ver por qué")) { withAnimation(.easeOut(duration: 0.15)) { showKeep.toggle() } }
+                                                .buttonStyle(.link).font(.caption)
+                                        }
+                                    }
+                                    .padding(.top, 4)
+                                    if level != .keep || showKeep {
+                                        ForEach(items) { item in
+                                            HStack(alignment: .top, spacing: 10) {
+                                                Circle().fill(color(level)).frame(width: 6, height: 6).padding(.top, 7)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(item.title).fontWeight(.medium)
+                                                    Text(item.reason).font(.caption).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
+                                                }
+                                                Spacer(minLength: 12)
+                                                Text(Fmt.bytes(item.bytes)).font(.callout.monospacedDigit().weight(.medium)).frame(width: 80, alignment: .trailing)
+                                                RowActions {
+                                                    if !item.actions.isEmpty {
+                                                        KillButton(title: L("¿%@?", item.title), message: L("%@ Se recuperan %@.", item.reason, Fmt.bytes(item.bytes)),
+                                                                   label: L("Borrar"), compact: true) {
+                                                            await model.applyXcodeAdvice(item)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .padding(.vertical, 4)
+                                            Divider()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func title(_ level: AdviceLevel) -> String {
+        switch level {
+        case .safe: return L("Bórralo sin miedo")
+        case .decide: return L("Tú decides")
+        case .keep: return L("Déjalo")
+        }
+    }
+
+    private func symbol(_ level: AdviceLevel) -> String {
+        switch level {
+        case .safe: return "checkmark.circle.fill"
+        case .decide: return "questionmark.circle.fill"
+        case .keep: return "hand.raised.fill"
+        }
+    }
+
+    private func color(_ level: AdviceLevel) -> Color {
+        switch level {
+        case .safe: return Theme.success
+        case .decide: return Theme.warning
+        case .keep: return Theme.secondaryText
+        }
     }
 }
 

@@ -258,14 +258,7 @@ extension AppModel {
                 else { ok = await DockerDisk.pruneUnusedImages(docker: path, env: loginEnv) }
                 if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
             case .xcode(let action):
-                let ok: Bool
-                switch action {
-                case .deleteUnavailable: ok = await XcodeProbe.deleteUnavailable(env: loginEnv)
-                case .deleteRuntime(let runtime): ok = await XcodeProbe.deleteRuntime(runtime.id, env: loginEnv)
-                case .deleteSimulator(let sim): ok = await XcodeProbe.delete(sim.udid, env: loginEnv)
-                case .empty(let path, _): ok = XcodeProbe.empty(path) == 0
-                case .remove(let path, _): ok = XcodeProbe.remove(path)
-                }
+                let ok = await performXcode(action)
                 if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
             case .leftover(let leftover):
                 leftovers.append(leftover); done.insert(item.id)
