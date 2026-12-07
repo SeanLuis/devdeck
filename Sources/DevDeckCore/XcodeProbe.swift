@@ -131,7 +131,7 @@ public enum XcodeProbe {
 
     // MARK: - Detection
 
-    /// nil without Xcode or the Command Line Tools. Only the full Xcode has simulators.
+    /// nil without the full Xcode: the Command Line Tools alone have no simulators and no Xcode folders to manage.
     public static func detect(env: [String: String]) async -> XcodeInstall? {
         let select = await Shell.run("/usr/bin/xcode-select", ["-p"], env: env, timeout: 5)
         let developerDir = select.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,6 +146,7 @@ public enum XcodeProbe {
             let plist = NSDictionary(contentsOfFile: app + "/Contents/version.plist")
             return plist?["CFBundleShortVersionString"] as? String
         }
+        guard appPath != nil else { return nil }
         return XcodeInstall(appPath: appPath, version: version, developerDir: developerDir)
     }
 
@@ -318,7 +319,8 @@ public enum XcodeProbe {
     }
 
     /// Deletes everything inside the folder, the folder stays. Returns how many entries failed.
-    public static func empty(_ path: String) -> Int {
+    /// Async so it runs off the main actor: a DeviceSupport folder holds tens of thousands of files.
+    public static func empty(_ path: String) async -> Int {
         let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(atPath: path)) ?? []
         var failures = 0
@@ -326,7 +328,7 @@ public enum XcodeProbe {
         return failures
     }
 
-    public static func remove(_ path: String) -> Bool {
+    public static func remove(_ path: String) async -> Bool {
         (try? FileManager.default.removeItem(atPath: path)) != nil
     }
 

@@ -1005,9 +1005,15 @@ final class AppModel {
     }
 
     /// Only the simulator list (one quick simctl call): booted or shut down shows within seconds, without measuring folders again.
+    /// Only while someone looks or a simulator may be running: every `simctl` call keeps CoreSimulatorService alive.
     func refreshXcodeSimulators() async {
-        guard xcodeInstall != nil, xcodeScanProgress == nil, !demo, var report = xcodeReport else { return }
+        guard xcodeInstall != nil, xcodeScanProgress == nil, !demo, let known = xcodeReport else { return }
+        let simulatorRunning = known.simulators.contains(where: \.isBooted)
+            || snapshot.processes.values.contains { ["Xcode", "Simulator", "launchd_sim"].contains($0.name) }
+        guard selectedSection == .xcode || simulatorRunning else { return }
         guard let simulators = await XcodeProbe.simulators(env: loginEnv) else { return }
+        // A full measurement may have finished meanwhile: update the report as it is now, not the copy from before.
+        guard xcodeScanProgress == nil, var report = xcodeReport else { return }
         if simulators != report.simulators {
             report.simulators = simulators
             xcodeReport = report
@@ -1040,8 +1046,8 @@ final class AppModel {
         case .deleteUnavailable: return await XcodeProbe.deleteUnavailable(env: loginEnv)
         case .deleteRuntime(let runtime): return await XcodeProbe.deleteRuntime(runtime.id, env: loginEnv)
         case .deleteSimulator(let sim): return await XcodeProbe.delete(sim.udid, env: loginEnv)
-        case .empty(let path, _): return XcodeProbe.empty(path) == 0
-        case .remove(let path, _): return XcodeProbe.remove(path)
+        case .empty(let path, _): return await XcodeProbe.empty(path) == 0
+        case .remove(let path, _): return await XcodeProbe.remove(path)
         }
     }
 
@@ -1058,7 +1064,7 @@ final class AppModel {
     @discardableResult
     func cleanXcode(path: String, label: String, whole: Bool) async -> UInt64 {
         let before = await CacheScanner.size(of: path)
-        let ok = whole ? XcodeProbe.empty(path) == 0 : XcodeProbe.remove(path)
+        let ok = whole ? await XcodeProbe.empty(path) == 0 : await XcodeProbe.remove(path)
         let after = FileManager.default.fileExists(atPath: path) ? await CacheScanner.size(of: path) : 0
         let freed = before > after ? before - after : 0
         let message = ok ? L("Borrado %@ (%@)", label, Fmt.bytes(freed)) : L("No se pudo borrar %@", label)

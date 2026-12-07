@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.14
 
 - Xcode section (sidebar, Development), shown only when Xcode is installed: simulators with their runtime, state, size and last use (boot, shut down, erase, delete, delete the unavailable ones), simulator runtimes with the ones no simulator is built on, DerivedData per project, iOS/watchOS/tvOS/visionOS DeviceSupport per device and version, Archives, DocumentationCache, CodingAssistant, previews and simulator caches and logs, each with its biggest entries, and Xcode's live processes grouped by what they do
 - Checkup: an Xcode step and group. Simulators Xcode can no longer start and caches that come back on their own are ticked; orphan runtimes, idle simulators (60 days), device symbols and archives are listed unticked with what deleting each one means
