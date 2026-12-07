@@ -1672,5 +1672,9 @@ extension L10n {
         "Dependencias de CocoaPods": "CocoaPods dependencies",
         "Ocultar sus worktrees": "Hide its worktrees",
         "Mostrar sus worktrees": "Show its worktrees",
+        "Buscar (%@)": "Search (%@)",
+        "Expandir el menú (⌃⌘S)": "Expand the menu (⌃⌘S)",
+        "Contraer el menú (⌃⌘S)": "Collapse the menu (⌃⌘S)",
+        "Hay una versión nueva": "A new version is available",
     ]
 }

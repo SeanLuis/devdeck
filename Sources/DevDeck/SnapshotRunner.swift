@@ -72,9 +72,11 @@ enum SnapshotRunner {
             // The sidebar pages show the update card too.
             model.availableUpdate = sample
             for height in [900.0, 640.0] {
-                await render(Sidebar().environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language),
+                await render(Sidebar(collapsed: .constant(false)).environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language),
                              size: CGSize(width: 220, height: height), to: "\(outDir)/sidebar-\(Int(height)).png")
             }
+            await render(Sidebar(collapsed: .constant(true)).environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language),
+                         size: CGSize(width: 64, height: 900), to: "\(outDir)/sidebar-collapsed.png")
             if let browser = model.snapshot.groups.first(where: { $0.kind == .browser }) ?? model.snapshot.groups.first(where: { $0.kind == .app }) {
                 await render(ProcessTable(group: browser).padding(16).frame(maxHeight: .infinity, alignment: .top).background(Theme.surface).environment(model)
                     .appAppearance(model.settings.appearance).appLanguage(model.settings.language), size: CGSize(width: 1000, height: 420), to: "\(outDir)/processes.png")
