@@ -163,9 +163,9 @@ struct SessionRow: View {
             Spacer(minLength: 8)
             if let hit, hit.count > 1 { Pill(text: plural(hit.count, "%d mención", "%d menciones")) }
             Button { model.reveal(entry.file) } label: { Image(systemName: "doc.text.magnifyingglass") }
-                .buttonStyle(.plain).foregroundStyle(Theme.secondaryText).help(L("Mostrar el registro en Finder"))
+                .buttonStyle(.icon).help(L("Muestra en Finder el archivo con la conversación de esta sesión"))
             Button(L("Retomar")) { model.resumeSession(entry) }
-                .buttonStyle(.bordered).controlSize(.small).help(L("Abre Terminal en su carpeta y continúa esta sesión"))
+                .buttonStyle(.pill).help(L("Abre Terminal en su carpeta y continúa esta sesión donde quedó"))
         }
         .padding(.vertical, 2)
     }

@@ -4,19 +4,36 @@ public struct ProjectIdentity: Hashable, Codable, Sendable, Identifiable {
     public var id: String { root }
     public let root: String
     public let name: String
+    /// For a worktree an agent made inside a repository: that repository's folder. It hangs from it in the list.
+    public var parent: String?
 
-    public init(root: String, name: String) {
+    public init(root: String, name: String, parent: String? = nil) {
         self.root = root
         self.name = name
+        self.parent = parent
     }
+
+    public var isWorktree: Bool { parent != nil }
+    public var owner: WorktreeOwner? { WorktreeOwner.of(path: root) }
 
     public static func named(root: String) -> ProjectIdentity {
         let url = URL(fileURLWithPath: root)
-        let parent = url.deletingLastPathComponent()
-        if parent.lastPathComponent == ".worktrees" {
-            return ProjectIdentity(root: root, name: "\(parent.deletingLastPathComponent().lastPathComponent) ⎇ \(url.lastPathComponent)")
+        if let repo = Self.repoHoldingWorktree(root) {
+            return ProjectIdentity(root: root, name: "\((repo as NSString).lastPathComponent) ⎇ \(url.lastPathComponent)", parent: repo)
         }
         return ProjectIdentity(root: root, name: url.lastPathComponent)
+    }
+
+    /// `/repo/.claude/worktrees/x` → `/repo`; nil for a folder in no agent's worktree folder.
+    static func repoHoldingWorktree(_ root: String) -> String? {
+        for (_, folder) in WorktreeOwner.folders {
+            let marker = "/" + folder + "/"
+            guard let range = root.range(of: marker) else { continue }
+            // Only the worktree itself (one level down), not something inside it.
+            guard !root[range.upperBound...].contains("/") else { continue }
+            return String(root[..<range.lowerBound])
+        }
+        return nil
     }
 }
 
@@ -96,16 +113,21 @@ public enum ProjectDiscovery {
     public static func scan(roots: [String], maxDepth: Int = 5) -> [ProjectIdentity] {
         let fm = FileManager.default
         var found: [ProjectIdentity] = []
-        var queue: [(String, Int)] = roots.map { ($0, 0) }
+        // The disk's own spelling of each root (`~/work` may really be `~/WORK`), so paths match the ones running processes report.
+        let canonical = roots.map { (try? URL(fileURLWithPath: $0).resourceValues(forKeys: [.canonicalPathKey]).canonicalPath) ?? $0 }
+        var queue: [(String, Int)] = canonical.map { ($0, 0) }
         while !queue.isEmpty {
             let (dir, depth) = queue.removeFirst()
             if fm.fileExists(atPath: dir + "/.git")
                 || (depth > 0 && ProjectResolver.manifests.contains(where: { fm.fileExists(atPath: dir + "/" + $0) })) {
                 found.append(.named(root: dir))
-                // Worktrees live inside the repo; surface them as their own projects.
-                let worktrees = dir + "/.worktrees"
-                if let items = try? fm.contentsOfDirectory(atPath: worktrees) {
-                    for item in items where !item.hasPrefix(".") { found.append(.named(root: "\(worktrees)/\(item)")) }
+                // Worktrees the agents made live inside the repo; they are listed under it.
+                for (_, folder) in WorktreeOwner.folders {
+                    let worktrees = dir + "/" + folder
+                    guard let items = try? fm.contentsOfDirectory(atPath: worktrees) else { continue }
+                    for item in items where !item.hasPrefix(".") && fm.fileExists(atPath: "\(worktrees)/\(item)/.git") {
+                        found.append(.named(root: "\(worktrees)/\(item)"))
+                    }
                 }
                 continue
             }

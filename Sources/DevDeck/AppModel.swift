@@ -548,7 +548,9 @@ final class AppModel {
         var seen = Set<String>()
         var list: [ProjectIdentity] = []
         for g in snapshot.groups where g.kind == .project {
-            if let root = g.projectRoot, seen.insert(root).inserted { list.append(ProjectIdentity(root: root, name: g.name)) }
+            if let root = g.projectRoot, seen.insert(root).inserted {
+                list.append(ProjectIdentity(root: root, name: g.name, parent: ProjectIdentity.named(root: root).parent))
+            }
         }
         for p in discoveredProjects where seen.insert(p.root).inserted { list.append(p) }
         return list

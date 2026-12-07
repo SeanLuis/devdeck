@@ -1,9 +1,38 @@
 import Foundation
 
+/// The coding agent that made a worktree, told from where it put it.
+public enum WorktreeOwner: String, Sendable, CaseIterable {
+    case claude = "Claude Code"
+    case codex = "Codex"
+    case gemini = "Gemini"
+    /// A `.worktrees` folder: a person, or an agent that follows that convention.
+    case person = "manual"
+
+    /// Where each agent keeps the worktrees it makes for its subagents, relative to the repository.
+    public static let folders: [(owner: WorktreeOwner, folder: String)] = [
+        (.claude, ".claude/worktrees"), (.codex, ".codex/worktrees"), (.gemini, ".gemini/worktrees"), (.person, ".worktrees"),
+    ]
+
+    public static func of(path: String) -> WorktreeOwner? {
+        for (owner, folder) in folders where path.contains("/" + folder + "/") { return owner }
+        return nil
+    }
+}
+
+/// One file that differs between a worktree and the main checkout.
+public struct GitDiffFile: Hashable, Sendable {
+    /// A, M, D, R… as `git diff --name-status` prints it.
+    public let status: String
+    public let path: String
+    public init(status: String, path: String) { self.status = status; self.path = path }
+}
+
 /// A checkout of a repository: the main folder or one of its worktrees.
 public struct GitWorktree: Identifiable, Hashable, Sendable {
     public var id: String { path }
     public let path: String
+    /// Who made it, when it sits in an agent's folder.
+    public var owner: WorktreeOwner? { WorktreeOwner.of(path: path) }
     /// nil when HEAD is detached.
     public var branch: String?
     public var head: String = ""
@@ -18,8 +47,21 @@ public struct GitWorktree: Identifiable, Hashable, Sendable {
     public var behind = 0
     public var lastCommit: Date?
     public var sizeBytes: UInt64?
+    /// Commits here that the main checkout does not have. Git does not count them when removing a worktree: we do.
+    public var unmergedCommits = 0
+    /// Commits the main checkout has that this one does not.
+    public var behindMain = 0
+    /// Files that differ from the main checkout (committed or not), at most `GitWork.diffLimit`.
+    public var diff: [GitDiffFile] = []
+    public var diffTruncated = false
 
     public init(path: String) { self.path = path }
+
+    /// Everything here is already in the main checkout: nothing to commit and nothing main lacks. Removing it loses nothing.
+    public var isSynced: Bool { !isMain && !missing && changes == 0 && unmergedCommits == 0 }
+
+    /// Removing it would lose work: files not committed, or commits main does not have.
+    public var holdsWork: Bool { !missing && (changes > 0 || unmergedCommits > 0) }
 
     /// An extra worktree nobody is working in: nothing to commit and no commit in a while. Safe to remove.
     public func isLeftover(hasSession: Bool, now: Date = Date(), after days: Double = 14) -> Bool {
@@ -27,6 +69,20 @@ public struct GitWorktree: Identifiable, Hashable, Sendable {
         if missing { return true }
         guard changes == 0, let last = lastCommit else { return false }
         return now.timeIntervalSince(last) > days * 86_400
+    }
+}
+
+public extension GitRepo {
+    /// The main checkout, when its folder is still there.
+    var main: GitWorktree? { worktrees.first(where: \.isMain) }
+    /// The extra worktrees, by the agent that made them (nil for ones in no agent's folder), each list in disk order.
+    var worktreesByOwner: [(owner: WorktreeOwner?, worktrees: [GitWorktree])] {
+        let extra = worktrees.filter { !$0.isMain }
+        let owners: [WorktreeOwner?] = WorktreeOwner.allCases + [nil]
+        return owners.compactMap { owner in
+            let list = extra.filter { $0.owner == owner }
+            return list.isEmpty ? nil : (owner, list)
+        }
     }
 }
 
@@ -44,6 +100,18 @@ public struct GitRepo: Identifiable, Hashable, Sendable {
 /// changes is removing a worktree the user picked, and git itself refuses when there is uncommitted work.
 public enum GitWork {
     public static let git = "/usr/bin/git"
+    /// Files listed per worktree when comparing with main; past this only the count is kept.
+    public static let diffLimit = 200
+
+    /// `git diff --name-status` → files, in order.
+    public static func parseNameStatus(_ text: String) -> [GitDiffFile] {
+        text.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard parts.count >= 2 else { return nil }
+            // Renames and copies list the old path and then the new one: keep the new.
+            return GitDiffFile(status: String(parts[0].prefix(1)), path: String(parts.last ?? ""))
+        }
+    }
 
     /// `git worktree list --porcelain` → worktrees, the main one first.
     public static func parseWorktrees(_ text: String) -> [GitWorktree] {
@@ -94,6 +162,8 @@ public enum GitWork {
         guard listed.ok else { return nil }
         var worktrees = parseWorktrees(listed.stdout)
         guard let main = worktrees.first else { return nil }
+        // Where the main checkout stands, so each worktree can be compared with it.
+        let mainHead = await Shell.run(git, ["-C", main.path, "rev-parse", "HEAD"], env: env, timeout: 8).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         for index in worktrees.indices where !worktrees[index].missing {
             let path = worktrees[index].path
             guard FileManager.default.fileExists(atPath: path) else { worktrees[index].missing = true; continue }
@@ -106,6 +176,21 @@ public enum GitWork {
             }
             let log = await Shell.run(git, ["-C", path, "log", "-1", "--format=%ct"], env: env, timeout: 8)
             if let seconds = Double(log.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) { worktrees[index].lastCommit = Date(timeIntervalSince1970: seconds) }
+            if !worktrees[index].isMain, !mainHead.isEmpty {
+                let counts = await Shell.run(git, ["-C", path, "rev-list", "--left-right", "--count", "HEAD...\(mainHead)"], env: env, timeout: 15)
+                let pair = counts.stdout.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+                if counts.ok, pair.count == 2 { worktrees[index].unmergedCommits = pair[0]; worktrees[index].behindMain = pair[1] }
+                // Against main's commit, working tree included: what the person would lose, committed or not.
+                let diff = await Shell.run(git, ["-C", path, "diff", "--name-status", "--no-renames", mainHead], env: env, timeout: 20)
+                // New files not yet added are a difference too; git marks them "?".
+                let untracked = await Shell.run(git, ["-C", path, "ls-files", "--others", "--exclude-standard"], env: env, timeout: 20)
+                if diff.ok {
+                    let files = parseNameStatus(diff.stdout)
+                        + untracked.stdout.split(separator: "\n").map { GitDiffFile(status: "?", path: String($0)) }
+                    worktrees[index].diff = Array(files.prefix(diffLimit))
+                    worktrees[index].diffTruncated = files.count > diffLimit
+                }
+            }
             // What an extra worktree takes on disk (its own copy of the files and whatever was installed in it).
             if measure, !worktrees[index].isMain {
                 let du = await Shell.run("/usr/bin/du", ["-sk", path], timeout: 20)
@@ -141,8 +226,22 @@ public enum GitWork {
     }
 
     /// Removes an extra worktree. Git refuses when it holds uncommitted work; that answer is returned as is.
-    public static func remove(_ worktree: GitWorktree, from repo: GitRepo, env: [String: String]? = nil) async -> ShellResult {
+    /// Git does not mind commits main lacks, so those are refused here unless `force` says the person accepts losing them.
+    public static func remove(_ worktree: GitWorktree, from repo: GitRepo, env: [String: String]? = nil, force: Bool = false) async -> ShellResult {
         if worktree.missing { return await Shell.run(git, ["-C", repo.root, "worktree", "prune"], env: env, timeout: 20) }
+        if worktree.unmergedCommits > 0, !force {
+            return ShellResult(status: 1, stdout: "", stderr: "\(worktree.unmergedCommits) commit(s) not in \(repo.main?.branch ?? "main")", timedOut: false)
+        }
         return await Shell.run(git, ["-C", repo.root, "worktree", "remove", worktree.path], env: env, timeout: 60)
+    }
+
+    /// Removes every extra worktree that is synced with main, idle and unattended. Returns what was removed and what git refused.
+    public static func removeSynced(in repo: GitRepo, attended: Set<String> = [], env: [String: String]? = nil) async -> (removed: [GitWorktree], refused: [(GitWorktree, String)]) {
+        var removed: [GitWorktree] = [], refused: [(GitWorktree, String)] = []
+        for tree in repo.worktrees where (tree.isSynced || tree.missing) && !tree.locked && !attended.contains(tree.path) {
+            let result = await remove(tree, from: repo, env: env)
+            if result.ok { removed.append(tree) } else { refused.append((tree, result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))) }
+        }
+        return (removed, refused)
     }
 }

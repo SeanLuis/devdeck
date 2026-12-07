@@ -62,6 +62,11 @@ public enum Reports {
             repo.worktrees.map { tree -> [String: Any] in
                 var row: [String: Any] = ["repository": repo.name, "folder": tree.path, "branch": tree.branch ?? "(detached \(tree.head))",
                                           "worktree": !tree.isMain, "uncommitted": tree.changes, "ahead": tree.ahead, "behind": tree.behind]
+                if !tree.isMain {
+                    row["unmerged"] = tree.unmergedCommits
+                    row["synced"] = tree.isSynced
+                    if let owner = tree.owner { row["agent"] = owner.rawValue }
+                }
                 if let size = tree.sizeBytes { row["size_gb"] = gb(size) }
                 if let commit = tree.lastCommit { row["last_commit"] = ISO8601DateFormatter().string(from: commit) }
                 return row
@@ -184,7 +189,7 @@ public struct MCPServer: Sendable {
             Tool(name: "listening_ports", description: "Every TCP port being listened on, with the process and the project or app that owns it. Check this before starting a server on a port.") {
                 Reports.ports(await Reports.sample().0)
             },
-            Tool(name: "branches", description: "Branches and git worktrees of the repositories coding agents worked in during the last two weeks: uncommitted files, commits ahead and behind, and disk size of each extra worktree.") {
+            Tool(name: "branches", description: "Branches and git worktrees of the repositories coding agents worked in during the last two weeks: uncommitted files, commits ahead and behind, which agent made each extra worktree, whether it is already merged into main (synced) and its disk size.") {
                 let recent = Date().addingTimeInterval(-14 * 86_400)
                 return Reports.branches(await GitWork.scan(folders: SessionLibrary.list().filter { $0.modified >= recent }.map(\.folder)))
             },

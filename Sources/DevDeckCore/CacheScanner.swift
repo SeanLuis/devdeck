@@ -21,6 +21,9 @@ public enum CleanMethod: Codable, Sendable, Hashable {
     case deleteContents
     case command([String])
     case deleteFilesOlderThan(days: Int, extensions: [String])
+    /// Removes the folders and files `depth` levels down (1 = direct children) that nothing touched in `days` days.
+    /// For folders, the newest file inside counts, so one still being written to stays.
+    case deleteStale(days: Int, depth: Int)
 }
 
 public struct CacheEntry: Identifiable, Codable, Sendable, Hashable {
@@ -129,9 +132,37 @@ public enum CacheScanner {
         return kb * 1024
     }
 
+    /// How Claude Code names a project's folder under `~/.claude/projects` and `/tmp/claude-<uid>`: the path with every
+    /// character that is not a letter or digit turned into "-".
+    public static func claudeProjectKey(_ root: String) -> String {
+        String(root.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+    }
+
+    /// Claude Code's scratch folder: one folder per project, one per session inside, with what the agent's tools wrote.
+    public static var claudeTemp: String { "/tmp/claude-\(getuid())" }
+
+    /// What the agents keep about one project outside its folder: transcripts and scratch files.
+    public static func agentFolders(for project: ProjectIdentity) -> [GlobalDefinition] {
+        let key = claudeProjectKey(project.root)
+        return [
+            .init(path: "\(NSHomeDirectory())/.claude/projects/\(key)", label: "Claude Code — transcripts", kind: .agentData,
+                  note: "Historial de sesiones de Claude Code en este proyecto; borra las de más de 14 días", regenerate: "No se regenera (historial)",
+                  method: .deleteFilesOlderThan(days: 14, extensions: ["jsonl"]), safe: false),
+            .init(path: "\(claudeTemp)/\(key)", label: "Claude Code — temporales", kind: .agentData,
+                  note: "Carpeta de trabajo de cada sesión de Claude Code (archivos intermedios, capturas, logs); borra las sesiones de más de 1 día",
+                  regenerate: "Se crea sola en cada sesión", method: .deleteStale(days: 1, depth: 1), safe: true),
+        ]
+    }
+
     public static func scanProject(_ project: ProjectIdentity) async -> [CacheEntry] {
         let found = findCaches(projectRoot: project.root)
         var entries: [CacheEntry] = []
+        for def in agentFolders(for: project) where FileManager.default.fileExists(atPath: def.path) {
+            let bytes = await size(of: def.path)
+            guard bytes > 1_048_576 else { continue }
+            entries.append(CacheEntry(path: def.path, label: def.label, kind: def.kind, sizeBytes: bytes, projectRoot: project.root,
+                                      note: def.note, regenerate: def.regenerate, method: def.method, safe: def.safe))
+        }
         for (path, name) in found {
             guard let pattern = byName[name] else { continue }
             let bytes = await size(of: path)
@@ -177,6 +208,18 @@ public enum CacheScanner {
             .init(path: "\(h)/.cache/huggingface", label: "Hugging Face", kind: .toolCache, note: "Modelos descargados (pesados de volver a bajar)", regenerate: "Se descargan de nuevo", method: .deleteContents, safe: false),
             .init(path: "\(h)/.claude/projects", label: "Claude Code — transcripts", kind: .agentData, note: "Historial de sesiones; borra las de más de 14 días", regenerate: "No se regenera (historial)", method: .deleteFilesOlderThan(days: 14, extensions: ["jsonl"]), safe: false),
             .init(path: "\(h)/.codex/sessions", label: "Codex — sesiones", kind: .agentData, note: "Historial de Codex; borra las de más de 14 días", regenerate: "No se regenera (historial)", method: .deleteFilesOlderThan(days: 14, extensions: ["jsonl"]), safe: false),
+            .init(path: claudeTemp, label: "Claude Code — temporales", kind: .agentData, note: "Carpeta de trabajo de las sesiones de Claude Code, por proyecto; borra las sesiones de más de 1 día", regenerate: "Se crea sola en cada sesión", method: .deleteStale(days: 1, depth: 2), safe: true),
+            .init(path: "\(h)/.claude/file-history", label: "Claude Code — copias de archivos", kind: .agentData, note: "Copias que Claude Code guarda de cada archivo antes de editarlo, para deshacer; borra las de más de 14 días", regenerate: "Se crean al editar", method: .deleteStale(days: 14, depth: 1), safe: true),
+            .init(path: "\(h)/.claude/shell-snapshots", label: "Claude Code — snapshots de shell", kind: .agentData, note: "Copia del entorno de shell de cada sesión; las de sesiones cerradas sobran", regenerate: "Se crea al abrir una sesión", method: .deleteStale(days: 2, depth: 1), safe: true),
+            .init(path: "\(h)/.claude/debug", label: "Claude Code — logs de depuración", kind: .agentData, note: "Logs de depuración de Claude Code", regenerate: "—", method: .deleteStale(days: 7, depth: 1), safe: true),
+            .init(path: "\(h)/.claude/paste-cache", label: "Claude Code — pegados", kind: .agentData, note: "Textos e imágenes pegados en sesiones", regenerate: "—", method: .deleteStale(days: 7, depth: 1), safe: true),
+            .init(path: "\(h)/.codex/shell_snapshots", label: "Codex — snapshots de shell", kind: .agentData, note: "Copia del entorno de shell de cada sesión de Codex", regenerate: "Se crea al abrir una sesión", method: .deleteStale(days: 2, depth: 1), safe: true),
+            .init(path: "\(h)/.codex/tmp", label: "Codex — temporales", kind: .agentData, note: "Archivos temporales de Codex", regenerate: "Se crean solos", method: .deleteStale(days: 1, depth: 1), safe: true),
+            .init(path: "\(h)/.codex/cache", label: "Codex — caché", kind: .agentData, note: "Caché de apps y plugins de Codex", regenerate: "Automático", method: .deleteContents, safe: true),
+            .init(path: "\(h)/.codex/log", label: "Codex — logs", kind: .agentData, note: "Logs de Codex", regenerate: "—", method: .deleteStale(days: 7, depth: 1), safe: true),
+            .init(path: "\(h)/.gemini/tmp", label: "Gemini — temporales", kind: .agentData, note: "Archivos temporales de Gemini CLI", regenerate: "Se crean solos", method: .deleteStale(days: 1, depth: 1), safe: true),
+            .init(path: "\(h)/.gemini/antigravity-browser-profile/Default/Cache", label: "Antigravity — caché del navegador", kind: .agentData, note: "Caché web del navegador de Antigravity (Gemini); las sesiones iniciadas se conservan", regenerate: "Automático", method: .deleteContents, safe: true),
+            .init(path: "\(h)/.gemini/antigravity-browser-profile/Default/Code Cache", label: "Antigravity — caché de código", kind: .agentData, note: "Caché de scripts del navegador de Antigravity", regenerate: "Automático", method: .deleteContents, safe: true),
             .init(path: "\(h)/.local/share/devin/cli/logs", label: "Devin — logs", kind: .agentData, note: "Logs del CLI de Devin", regenerate: "—", method: .deleteContents, safe: true),
             .init(path: "\(h)/Library/Application Support/Devin/logs", label: "Devin (app) — logs", kind: .agentData, note: "Logs de la app Devin", regenerate: "—", method: .deleteContents, safe: true),
             .init(path: "\(h)/Library/Application Support/Devin/CachedData", label: "Devin (app) — caché", kind: .agentData, note: "Caché de la app Devin", regenerate: "Automático", method: .deleteContents, safe: true),
@@ -214,7 +257,42 @@ public enum CacheScanner {
         case .deleteFilesOlderThan(let days, let extensions):
             let removed = deleteFiles(in: entry.path, olderThanDays: days, extensions: extensions)
             return L("Borrados %@ archivos de más de %@ días en %@", "\(removed)", "\(days)", L(entry.label))
+        case .deleteStale(let days, let depth):
+            let removed = deleteStaleItems(in: entry.path, olderThanDays: days, depth: depth)
+            return L("Borrados %@ elementos sin tocar en %@ días en %@", "\(removed)", "\(days)", L(entry.label))
         }
+    }
+
+    /// The newest modification date anywhere under `path` (the item itself included).
+    static func newestDate(under path: String) -> Date? {
+        let fm = FileManager.default
+        var newest = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        if let walker = fm.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: [.contentModificationDateKey]) {
+            while let url = walker.nextObject() as? URL {
+                if let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, date > newest ?? .distantPast { newest = date }
+            }
+        }
+        return newest
+    }
+
+    /// Removes the items `depth` levels under `path` that nothing touched in `days` days. Returns how many went.
+    static func deleteStaleItems(in path: String, olderThanDays days: Int, depth: Int, now: Date = Date()) -> Int {
+        let fm = FileManager.default
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        var level = [path]
+        for _ in 0..<max(depth, 1) {
+            level = level.flatMap { dir -> [String] in
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else { return [] }
+                return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).map { dir + "/" + $0 }
+            }
+        }
+        var removed = 0
+        for item in level {
+            guard let newest = newestDate(under: item), newest < cutoff else { continue }
+            if (try? fm.removeItem(atPath: item)) != nil { removed += 1 }
+        }
+        return removed
     }
 
     static func deleteFiles(in path: String, olderThanDays days: Int, extensions: [String]) -> Int {

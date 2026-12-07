@@ -166,6 +166,35 @@ struct ProjectTests {
     @Test func worktreeNaming() {
         #expect(ProjectIdentity.named(root: "/Users/x/hub/.worktrees/deploy").name == "hub ⎇ deploy")
     }
+
+    @Test func claudeKeysAProjectByItsPath() {
+        #expect(CacheScanner.claudeProjectKey("/Users/yo/WORK/dev.deck") == "-Users-yo-WORK-dev-deck")
+        let folders = CacheScanner.agentFolders(for: .named(root: "/Users/yo/WORK/app"))
+        #expect(folders.map(\.path).contains { $0.hasSuffix("/.claude/projects/-Users-yo-WORK-app") })
+        #expect(folders.map(\.path).contains { $0.hasPrefix("/tmp/claude-") && $0.hasSuffix("/-Users-yo-WORK-app") })
+    }
+
+    @Test func staleItemsGoAndTouchedOnesStay() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("devdeck-stale-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: base) }
+        let old = Date().addingTimeInterval(-10 * 86_400)
+        // project/session layout like /tmp/claude-<uid>: one old session, one old folder with a fresh file inside, one fresh.
+        for (dir, date) in [("proj/old", old), ("proj/busy", old), ("proj/fresh", Date())] {
+            let url = base.appendingPathComponent(dir)
+            try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            try "x".write(to: url.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.appendingPathComponent("a.txt").path)
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        try "y".write(to: base.appendingPathComponent("proj/busy/new.txt"), atomically: true, encoding: .utf8)
+        #expect(CacheScanner.deleteStaleItems(in: base.path, olderThanDays: 7, depth: 2) == 1)
+        #expect(!fm.fileExists(atPath: base.appendingPathComponent("proj/old").path))
+        #expect(fm.fileExists(atPath: base.appendingPathComponent("proj/busy").path))
+        #expect(fm.fileExists(atPath: base.appendingPathComponent("proj/fresh").path))
+        // The project folder itself was just touched by its sessions, so at depth 1 nothing goes.
+        #expect(CacheScanner.deleteStaleItems(in: base.path, olderThanDays: 7, depth: 1) == 0)
+    }
 }
 
 @Suite("Safety")

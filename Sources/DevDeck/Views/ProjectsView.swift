@@ -11,38 +11,36 @@ struct ProjectsView: View {
     var body: some View {
         @Bindable var model = model
         HSplitView {
+            VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.tertiaryText)
+                TextField(L("Buscar proyecto"), text: $search).textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .glass(cornerRadius: 8)
+            .padding(.horizontal, 12)
+            .padding(.top, 40)
+            .padding(.bottom, 6)
             List(selection: $model.selectedProjectRoot) {
                 Section(L("Perfiles")) {
                     ForEach(model.profiles) { profile in ProfileRow(profile: profile) }
                     Button { profileName = ""; namingProfile = true } label: {
                         Label(L("Guardar lo que corre como perfil"), systemImage: "plus")
                     }
+                    .help(running.isEmpty ? L("No hay proyectos corriendo que guardar")
+                          : L("Guarda los proyectos que corren ahora para volver a arrancarlos juntos con un clic"))
                     .buttonStyle(.borderless)
                     .disabled(running.isEmpty)
                 }
                 Section(L("En ejecución")) {
-                    ForEach(filtered.filter { running.contains($0.root) }) { project in
-                        ProjectRow(project: project).tag(project.root)
-                    }
+                    ProjectTree(projects: filtered.filter { running.contains($0.root) }, all: filtered)
                 }
                 Section(L("Todos (%@)", "\(filtered.count)")) {
-                    ForEach(filtered.filter { !running.contains($0.root) }) { project in
-                        ProjectRow(project: project).tag(project.root)
-                    }
+                    ProjectTree(projects: filtered.filter { !running.contains($0.root) }, all: filtered)
                 }
             }
             .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .top) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.tertiaryText)
-                    TextField(L("Buscar proyecto"), text: $search).textFieldStyle(.plain)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .glass(cornerRadius: 8)
-                .padding(.horizontal, 12)
-                .padding(.top, 40)
-                .padding(.bottom, 6)
             }
             .background(Theme.background)
             .overlay(alignment: .trailing) { Rectangle().fill(Theme.ink(0.06)).frame(width: 1) }
@@ -78,27 +76,69 @@ struct ProjectsView: View {
     }
 }
 
+/// Repositories as rows, with the worktrees their agents made hanging from each one.
+/// A worktree whose repository is not in `all` (not discovered, or filtered out) is shown on its own.
+struct ProjectTree: View {
+    let projects: [ProjectIdentity]
+    let all: [ProjectIdentity]
+
+    var body: some View {
+        let roots = Set(all.map(\.root))
+        let tops = projects.filter { $0.parent.map { !roots.contains($0) } ?? true }
+        let children = Dictionary(grouping: all.filter { $0.parent != nil }, by: { $0.parent! })
+        ForEach(tops) { project in
+            if let trees = children[project.root], !trees.isEmpty {
+                DisclosureGroup {
+                    ForEach(trees) { ProjectRow(project: $0, nested: true).tag($0.root) }
+                } label: {
+                    ProjectRow(project: project, worktrees: trees.count)
+                }
+                .tag(project.root)
+            } else {
+                ProjectRow(project: project).tag(project.root)
+            }
+        }
+    }
+}
+
 struct ProjectRow: View {
     @Environment(AppModel.self) private var model
     let project: ProjectIdentity
+    /// Drawn under its repository: the branch folder's name is enough.
+    var nested = false
+    /// How many worktrees hang from it, when it is a repository with some.
+    var worktrees = 0
 
     var body: some View {
         let group = model.snapshot.group(forProject: project.root)
         let cacheBytes = (model.projectCaches[project.root] ?? []).reduce(0) { $0 + $1.sizeBytes }
         HStack(spacing: 8) {
             Circle().fill(group == nil ? Color.secondary.opacity(0.3) : .green).frame(width: 8, height: 8)
+                .help(group == nil ? L("Parado") : L("Corriendo"))
             VStack(alignment: .leading, spacing: 1) {
-                Text(project.name).lineLimit(1)
-                Text(verbatim: group.map(Self.summary)
-                     ?? (cacheBytes > 0 ? L("%@ en cachés", Fmt.bytes(cacheBytes)) : Fmt.tilde((project.root as NSString).deletingLastPathComponent)))
+                Text(nested ? (project.root as NSString).lastPathComponent : project.name).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: group.map { Self.summary($0) + worktreeSuffix } ?? subtitle)
                     .font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
             Spacer()
+            if group == nil, cacheBytes > 0 {
+                Text(verbatim: Fmt.bytes(cacheBytes)).font(.caption.monospacedDigit()).foregroundStyle(Theme.tertiaryText)
+                    .help(L("%@ en cachés", Fmt.bytes(cacheBytes)))
+            }
             if let ports = group?.ports, !ports.isEmpty {
                 Text(verbatim: ":\(ports[0].port)").font(.caption.monospacedDigit()).foregroundStyle(.blue)
             }
         }
     }
+
+    /// Not running: where it is, and for a repository how many worktrees hang from it; for a worktree, who made it.
+    private var subtitle: String {
+        if nested { return L("worktree · %@", project.owner.map { $0 == .person ? L("manual") : $0.rawValue } ?? "git") }
+        return Fmt.tilde((project.root as NSString).deletingLastPathComponent) + worktreeSuffix
+    }
+
+    /// " · 2 worktrees" for a repository with worktrees under it, running or not.
+    private var worktreeSuffix: String { worktrees > 0 ? " · " + plural(worktrees, "%d worktree", "%d worktrees") : "" }
 
     static func summary(_ group: ProcessGroup) -> String {
         if group.services.isEmpty {
@@ -121,7 +161,7 @@ struct ProjectDetailView: View {
                 header(name: name, group: group)
                 ProjectInfraSection(root: root)
                 if let group {
-                    stats(group)
+                    stats(group).fixedSize(horizontal: false, vertical: true)
                     servicesSection(group)
                     Panel(L("Memoria (últimos 30 min)")) {
                         GroupMemoryChart(groupID: group.id).frame(height: 160).padding(6)
@@ -139,33 +179,40 @@ struct ProjectDetailView: View {
     }
 
     private func header(name: String, group: ProcessGroup?) -> some View {
-        HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(name).font(.largeTitle.weight(.semibold))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(name).font(.largeTitle.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     Pill(text: group == nil ? L("parado") : L("corriendo"), color: group == nil ? .secondary : .green)
                     ForEach(group?.frameworks ?? [], id: \.self) { Pill(text: $0, color: .blue) }
                 }
                 Text(Fmt.tilde(root)).font(.callout).foregroundStyle(Theme.secondaryText).textSelection(.enabled)
+                    .lineLimit(1).truncationMode(.middle)
             }
-            Spacer()
-            HStack {
+            // Actions on their own row: beside a long name they were pushed out of the window.
+            HStack(spacing: 8) {
                 Button { model.reveal(root) } label: { Label("Finder", systemImage: "folder") }
+                    .buttonStyle(.pill).help(L("Abre la carpeta del proyecto en Finder"))
                 Button { model.openTerminal(at: root) } label: { Label("Terminal", systemImage: "terminal") }
+                    .buttonStyle(.pill).help(L("Abre una terminal en la carpeta del proyecto"))
                 Button { Task { await model.openAgent(in: root) } } label: { Label("Claude Code", systemImage: "sparkle") }
-                    .help(L("Abre Claude Code en esta carpeta, con la cuenta de este proyecto"))
-                FolderAccountMenu(root: root)
+                    .buttonStyle(.pill).help(L("Abre Claude Code en esta carpeta, con la cuenta de este proyecto"))
+                FolderAccountMenu(root: root).fixedSize()
+                Spacer(minLength: 0)
                 if let group, !group.services.isEmpty {
                     KillButton(title: L("¿Detener todo %@?", name), message: L("Se guardan los comandos para volver a arrancarlos."), label: L("Detener todo")) {
                         for s in group.services { await model.stop(service: s, in: group) }
                     }
+                    .buttonStyle(.pill(prominent: false, tint: Theme.danger))
                 }
             }
+            .controlSize(.regular)
         }
     }
 
     private func stats(_ group: ProcessGroup) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+        // A row, not a lazy grid: every card takes the height of the tallest, so they line up.
+        HStack(alignment: .top, spacing: 12) {
             StatCard(title: "RAM", value: Fmt.bytes(group.memoryBytes), subtitle: L("%@ procesos", "\(group.processCount)"), symbol: "memorychip",
                      fraction: Double(group.memoryBytes) / Double(max(model.system.memTotal, 1)))
             StatCard(title: "CPU", value: Fmt.percent(group.cpuPercent), subtitle: L("suma de procesos"), symbol: "cpu")
@@ -244,7 +291,9 @@ struct ProjectDetailView: View {
                                 }
                                 Spacer()
                                 Button { model.launch(recipe) } label: { Label(L("Arrancar"), systemImage: "play.fill") }
-                                Button { model.forget(recipe) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help(L("Olvidar"))
+                                    .help(L("Vuelve a lanzar este comando en su carpeta y con su entorno"))
+                                Button { model.forget(recipe) } label: { Image(systemName: "trash") }.buttonStyle(.icon)
+                                    .help(L("Olvida este comando guardado; no detiene nada que esté corriendo"))
                             }
                         }
                     }
@@ -278,6 +327,7 @@ struct ProjectDetailView: View {
                         Pill(text: run.isRunning ? L("corriendo") : L("terminado"), color: run.isRunning ? .green : .secondary)
                         Spacer()
                         Button(L("Abrir archivo")) { NSWorkspace.shared.open(run.logURL) }.buttonStyle(.link)
+                            .help(L("Abre el log completo en tu editor"))
                     }
                     LogTail(url: run.logURL)
                 }
@@ -304,6 +354,7 @@ struct ServiceCard: View {
                 Spacer()
                 ForEach(service.ports, id: \.self) { port in
                     Button(":" + String(port)) { model.openInBrowser(port: port) }.buttonStyle(.link).font(.callout.monospacedDigit())
+                        .help(L("Abrir %@", "http://localhost:\(port)"))
                 }
             }
             Text(service.command).font(.caption.monospaced()).foregroundStyle(Theme.secondaryText).lineLimit(2).textSelection(.enabled)
@@ -389,16 +440,20 @@ struct LimitEditor: View {
                 Stepper(value: $limitGB, in: 0.5...24, step: 0.5) {
                     Text("\(String(format: "%.1f", limitGB)) GB").monospacedDigit()
                 }
+                .help(L("RAM a partir de la cual actúa el límite"))
                 Picker("", selection: $action) {
                     ForEach([RuleAction.notify, .restartServices, .killGroup, .askAI], id: \.self) { Text($0.title).tag($0) }
                 }
                 .frame(width: 230)
+                .help(L("Qué hace DevDeck cuando el proyecto pasa de ese límite"))
                 Button(rule == nil ? L("Poner límite") : L("Actualizar")) {
                     model.setLimit(groupID: groupID, name: name, mb: limitGB * 1024, action: action)
                     model.show(L("Límite de %@ GB para %@", String(format: "%.1f", limitGB), name))
                 }
+                .help(L("Vigila la RAM de este proyecto y actúa cuando pase de %@ GB", String(format: "%.1f", limitGB)))
                 if rule != nil {
                     Button(L("Quitar")) { model.removeLimit(groupID: groupID) }
+                        .help(L("Deja de vigilar la RAM de este proyecto"))
                 }
             }
             .padding(6)
@@ -433,7 +488,7 @@ struct ProjectCachesSection: View {
                             model.saveCacheReport()
                         }
                     } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).help(L("Volver a medir"))
+                        .buttonStyle(.icon).help(L("Vuelve a medir las cachés de este proyecto"))
                 }
                 if entries.isEmpty {
                     Text(model.cacheScanProgress == nil ? L("Nada pesado (> 1 MB) encontrado.") : L("Midiendo… %@", model.cacheScanProgress ?? ""))
@@ -470,7 +525,7 @@ struct CacheRow: View {
             }
             Spacer()
             Text(Fmt.bytes(entry.sizeBytes)).font(.callout.monospacedDigit().weight(.medium)).frame(width: 80, alignment: .trailing)
-            Button { model.reveal(entry.path) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.borderless).help(L("Mostrar en Finder"))
+            Button { model.reveal(entry.path) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.icon).help(L("Mostrar en Finder"))
             if users.isEmpty {
                 KillButton(title: L("¿Borrar %@?", entry.relativePath), message: "\(Fmt.bytes(entry.sizeBytes)). \(L(entry.regenerate)).", label: L("Limpiar")) {
                     await model.clean(entry)
@@ -492,6 +547,7 @@ struct FlowButtons: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
             ForEach(items, id: \.self) { item in
                 Button { action(item) } label: { Label(item, systemImage: "play").lineLimit(1) }
+                    .help(L("Ejecuta el script «%@» de package.json", item))
             }
         }
     }

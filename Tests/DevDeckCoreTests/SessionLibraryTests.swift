@@ -126,6 +126,32 @@ struct GitWorkTests {
         let status = GitWork.parseStatus("## fix/coupon...origin/fix/coupon [ahead 2, behind 11]\n M cart.ts\n?? notes.md\n")
         #expect(status.changes == 2 && status.ahead == 2 && status.behind == 11)
         #expect(GitWork.parseStatus("## main\n").changes == 0)
+        let files = GitWork.parseNameStatus("M\tsrc/a.ts\nA\tsrc/b.ts\nR100\told.ts\tnew.ts\nbroken\n")
+        #expect(files.map(\.path) == ["src/a.ts", "src/b.ts", "new.ts"] && files.map(\.status) == ["M", "A", "R"])
+    }
+
+    @Test func tellsWhichAgentMadeAWorktree() {
+        #expect(WorktreeOwner.of(path: "/code/shop/.claude/worktrees/fix-coupon") == .claude)
+        #expect(WorktreeOwner.of(path: "/code/shop/.codex/worktrees/x") == .codex)
+        #expect(WorktreeOwner.of(path: "/code/shop/.worktrees/x") == .person)
+        #expect(WorktreeOwner.of(path: "/code/shop-wt") == nil)
+        #expect(ProjectIdentity.named(root: "/code/shop/.claude/worktrees/fix-coupon").parent == "/code/shop")
+        #expect(ProjectIdentity.named(root: "/code/shop/.claude/worktrees/fix-coupon").name == "shop ⎇ fix-coupon")
+        #expect(ProjectIdentity.named(root: "/code/shop/.claude/worktrees/fix-coupon/packages/api").parent == nil)
+        #expect(ProjectIdentity.named(root: "/code/shop").parent == nil)
+    }
+
+    @Test func syncedMeansNothingMainLacks() {
+        var tree = GitWorktree(path: "/code/shop/.claude/worktrees/x")
+        #expect(tree.isSynced && !tree.holdsWork)
+        tree.unmergedCommits = 2
+        #expect(!tree.isSynced && tree.holdsWork)
+        tree.unmergedCommits = 0; tree.changes = 1
+        #expect(!tree.isSynced && tree.holdsWork)
+        tree.changes = 0; tree.isMain = true
+        #expect(!tree.isSynced)
+        let repo = GitRepo(root: "/code/shop", worktrees: [tree, GitWorktree(path: "/code/shop/.claude/worktrees/a"), GitWorktree(path: "/code/shop/.worktrees/b"), GitWorktree(path: "/tmp/c")])
+        #expect(repo.worktreesByOwner.map(\.owner) == [.claude, .person, nil])
     }
 
     @Test func aLeftoverWorktreeIsCleanOldAndUnattended() {
@@ -164,12 +190,23 @@ struct GitWorkTests {
         let repo = try #require(await GitWork.repo(containing: root + "/wt", env: env))
         #expect((repo.root as NSString).lastPathComponent == "repo")
         #expect(repo.worktrees.count == 2)
-        let extra = try #require(repo.worktrees.first { !$0.isMain })
+        var extra = try #require(repo.worktrees.first { !$0.isMain })
         #expect(extra.branch == "feature" && extra.changes == 1 && extra.lastCommit != nil && extra.sizeBytes != nil)
+        #expect(extra.unmergedCommits == 0 && extra.diff == [GitDiffFile(status: "?", path: "b.txt")] && !extra.isSynced)
         #expect(GitWork.worktree(of: extra.path + "/src", in: [repo])?.branch == "feature")
         // Uncommitted work: git refuses, and so nothing is lost.
         #expect(!(await GitWork.remove(extra, from: repo, env: env)).ok)
-        try FileManager.default.removeItem(atPath: root + "/wt/b.txt")
+        // Committed but not in main: git would remove it, we refuse unless forced.
+        #expect(await git("-C", root + "/wt", "add", "."))
+        #expect(await git("-C", root + "/wt", "commit", "-q", "-m", "feature work"))
+        extra = try #require(await GitWork.repo(containing: root + "/wt", env: env)?.worktrees.first { !$0.isMain })
+        #expect(extra.unmergedCommits == 1 && extra.changes == 0 && extra.holdsWork && !extra.isSynced)
+        #expect(!(await GitWork.remove(extra, from: repo, env: env)).ok)
+        #expect(await GitWork.removeSynced(in: GitRepo(root: repoPath, worktrees: [extra]), env: env).removed.isEmpty)
+        // Merged into main: synced, and removing it loses nothing.
+        #expect(await git("-C", repoPath, "merge", "-q", "feature"))
+        extra = try #require(await GitWork.repo(containing: root + "/wt", env: env)?.worktrees.first { !$0.isMain })
+        #expect(extra.isSynced && extra.diff.isEmpty)
         #expect((await GitWork.remove(extra, from: repo, env: env)).ok)
         #expect(await GitWork.repo(containing: repoPath, env: env)?.worktrees.count == 1)
         #expect(await GitWork.repo(containing: root, env: env) == nil)

@@ -85,7 +85,7 @@ extension L10n {
         for recipe in Toolkit.builtin { keys += [recipe.title, recipe.detail, recipe.group] }
         keys += Rule.defaults.map(\.name)
         keys += CacheScanner.patterns.map(\.note)
-        for definition in CacheScanner.globalDefinitions { keys += [definition.label, definition.note, definition.regenerate] }
+        for definition in CacheScanner.globalDefinitions + CacheScanner.agentFolders(for: .named(root: "/x")) { keys += [definition.label, definition.note, definition.regenerate] }
         for folder in XcodeProbe.folderDefinitions { keys += [folder.note, folder.regenerate] }
         keys += ["Simulador", "Servicio de simuladores", "Indexado y autocompletado", "Compilación", "Interface Builder", "Depurador", "Previews"]
         keys += ["Se vuelve a generar con el build", "Se regenera solo en el próximo dev/build"]
