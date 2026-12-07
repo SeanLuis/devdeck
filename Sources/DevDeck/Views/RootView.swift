@@ -285,26 +285,48 @@ struct SidebarFooter: View {
     }
 }
 
-/// The footer when the menu is folded: memory pressure as a dot and RAM as a thin gauge, the figures in the tooltip.
+/// The footer when the menu is folded: RAM and CPU as small rings with their figure inside, which fit the narrow column
+/// and read without a legend. Memory pressure is a dot on the RAM ring, like a badge.
 struct CollapsedFooter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let sys = model.system
-        VStack(spacing: 7) {
-            Circle().fill(Color.pressure(sys.pressure)).frame(width: 8, height: 8)
-            UsageBar(fraction: sys.memPercent / 100, tint: .usage(sys.memPercent / 100))
-            UsageBar(fraction: sys.cpuPercent / 100, tint: .usage(sys.cpuPercent / 100))
+        VStack(spacing: 10) {
+            MiniRing(label: "RAM", fraction: sys.memPercent / 100)
+                .overlay(alignment: .topTrailing) {
+                    Circle().fill(Color.pressure(sys.pressure)).frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(Theme.sidebar, lineWidth: 1.5))
+                        .offset(x: 3, y: -1)
+                }
+                .help(L("Presión %@", L(sys.pressureLabel)) + " · RAM " + Fmt.percent(sys.memPercent) + " · Swap " + Fmt.bytes(sys.swapUsed))
+            MiniRing(label: "CPU", fraction: sys.cpuPercent / 100)
+                .help("CPU " + Fmt.percent(sys.cpuPercent))
             if model.pendingUpdate != nil {
-                Button { model.showUpdate = true } label: { Image(systemName: "arrow.down.circle.fill") }
+                Button { model.showUpdate = true } label: { Image(systemName: "arrow.down") }
                     .buttonStyle(.icon(tint: Theme.link)).help(L("Hay una versión nueva"))
             }
         }
         .padding(.vertical, 10)
-        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
         .glass(cornerRadius: 8)
-        .help(L("Presión %@", L(sys.pressureLabel)) + " · RAM " + Fmt.percent(sys.memPercent) + " · CPU " + Fmt.percent(sys.cpuPercent)
-              + " · Swap " + Fmt.bytes(sys.swapUsed))
+    }
+}
+
+/// The app's ring, small: the percentage inside and its name below.
+private struct MiniRing: View {
+    let label: String
+    let fraction: Double
+
+    var body: some View {
+        VStack(spacing: 3) {
+            RingGauge(value: fraction, lineWidth: 3) {
+                Text("\(Int((min(max(fraction, 0), 1) * 100).rounded()))")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Theme.ink(0.85))
+            }
+            .frame(width: 30, height: 30)
+            Text(label).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.tertiaryText)
+        }
     }
 }
