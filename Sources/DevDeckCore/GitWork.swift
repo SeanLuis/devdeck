@@ -75,6 +75,10 @@ public struct GitWorktree: Identifiable, Hashable, Sendable {
 public extension GitRepo {
     /// The main checkout, when its folder is still there.
     var main: GitWorktree? { worktrees.first(where: \.isMain) }
+    /// Extra worktrees whose removal loses nothing.
+    var syncedWorktrees: [GitWorktree] { worktrees.filter { ($0.isSynced || $0.missing) && !$0.locked } }
+    /// Disk the extra worktrees take, all together.
+    var worktreeBytes: UInt64 { worktrees.filter { !$0.isMain }.compactMap(\.sizeBytes).reduce(0, +) }
     /// The extra worktrees, by the agent that made them (nil for ones in no agent's folder), each list in disk order.
     var worktreesByOwner: [(owner: WorktreeOwner?, worktrees: [GitWorktree])] {
         let extra = worktrees.filter { !$0.isMain }
@@ -90,6 +94,10 @@ public struct GitRepo: Identifiable, Hashable, Sendable {
     public var id: String { root }
     public let root: String
     public var worktrees: [GitWorktree]
+    /// The commit the main checkout is on: what every worktree is compared with.
+    public var mainHead = ""
+    /// Branches agents made that are already in the main checkout and no worktree uses: safe to delete.
+    public var mergedAgentBranches: [String] = []
 
     public init(root: String, worktrees: [GitWorktree]) { self.root = root; self.worktrees = worktrees }
 
@@ -102,6 +110,43 @@ public enum GitWork {
     public static let git = "/usr/bin/git"
     /// Files listed per worktree when comparing with main; past this only the count is kept.
     public static let diffLimit = 200
+    /// Branch prefixes the coding agents use for the worktrees they make.
+    public static let agentBranchPrefixes = ["claude/", "codex/", "gemini/", "agent/", "cursor/"]
+
+    /// The worktrees git has on record for a repository, read from `.git/worktrees/*/gitdir` without running git.
+    /// Finds them wherever they are, inside the repo or not. Only ones whose folder still exists.
+    public static func linkedWorktrees(of repo: String) -> [String] {
+        let fm = FileManager.default
+        let records = repo + "/.git/worktrees"
+        guard let names = try? fm.contentsOfDirectory(atPath: records) else { return [] }
+        return names.sorted().compactMap { name in
+            guard let text = try? String(contentsOfFile: "\(records)/\(name)/gitdir", encoding: .utf8) else { return nil }
+            let gitFile = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard gitFile.hasSuffix("/.git") else { return nil }
+            let folder = String(gitFile.dropLast(5))
+            return fm.fileExists(atPath: gitFile) ? folder : nil
+        }
+    }
+
+    /// `git branch --merged` output → agent branches, minus those checked out somewhere.
+    public static func agentBranches(_ text: String, checkedOut: Set<String>) -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { branch in !branch.isEmpty && !checkedOut.contains(branch) && agentBranchPrefixes.contains { branch.hasPrefix($0) } }
+    }
+
+    /// Deletes branches with `git branch -d`, which refuses any that is not merged. Returns the ones deleted.
+    public static func deleteBranches(_ branches: [String], in repo: GitRepo, env: [String: String]? = nil) async -> [String] {
+        var deleted: [String] = []
+        for branch in branches {
+            if (await Shell.run(git, ["-C", repo.root, "branch", "-d", branch], env: env, timeout: 15)).ok { deleted.append(branch) }
+        }
+        return deleted
+    }
+
+    /// One file's changes in a worktree against the main checkout's commit, as a patch. Empty when nothing differs.
+    public static func patch(of file: String, in worktree: GitWorktree, against head: String, env: [String: String]? = nil) async -> String {
+        await Shell.run(git, ["-C", worktree.path, "diff", head, "--", file], env: env, timeout: 20).stdout
+    }
 
     /// `git diff --name-status` → files, in order.
     public static func parseNameStatus(_ text: String) -> [GitDiffFile] {
@@ -197,7 +242,13 @@ public enum GitWork {
                 if let kb = UInt64(du.stdout.split(separator: "\t").first ?? "") { worktrees[index].sizeBytes = kb << 10 }
             }
         }
-        return GitRepo(root: main.path, worktrees: worktrees)
+        var repo = GitRepo(root: main.path, worktrees: worktrees)
+        repo.mainHead = mainHead
+        if !mainHead.isEmpty {
+            let merged = await Shell.run(git, ["-C", main.path, "branch", "--merged", mainHead, "--format=%(refname:short)"], env: env, timeout: 15)
+            if merged.ok { repo.mergedAgentBranches = agentBranches(merged.stdout, checkedOut: Set(worktrees.compactMap(\.branch))) }
+        }
+        return repo
     }
 
     /// The repositories behind a list of folders, each one once, in the order given.
@@ -238,10 +289,13 @@ public enum GitWork {
     /// Removes every extra worktree that is synced with main, idle and unattended. Returns what was removed and what git refused.
     public static func removeSynced(in repo: GitRepo, attended: Set<String> = [], env: [String: String]? = nil) async -> (removed: [GitWorktree], refused: [(GitWorktree, String)]) {
         var removed: [GitWorktree] = [], refused: [(GitWorktree, String)] = []
-        for tree in repo.worktrees where (tree.isSynced || tree.missing) && !tree.locked && !attended.contains(tree.path) {
+        for tree in repo.syncedWorktrees where !attended.contains(tree.path) {
             let result = await remove(tree, from: repo, env: env)
             if result.ok { removed.append(tree) } else { refused.append((tree, result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))) }
         }
+        // Their agent branches go too: everything on them is in main, and `branch -d` refuses otherwise.
+        let branches = removed.compactMap(\.branch).filter { branch in agentBranchPrefixes.contains { branch.hasPrefix($0) } }
+        _ = await deleteBranches(branches, in: repo, env: env)
         return (removed, refused)
     }
 }

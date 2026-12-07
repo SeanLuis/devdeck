@@ -76,6 +76,9 @@ public enum CacheScanner {
         Pattern(name: "dist", kind: .buildOutput, note: "Salida de build", safe: false, requires: ["package.json"]),
         Pattern(name: "target", kind: .buildCache, note: "Build de Rust (cargo)", safe: true, requires: ["Cargo.toml"]),
         Pattern(name: ".gradle", kind: .buildCache, note: "Caché de Gradle", safe: true, requires: []),
+        Pattern(name: ".dart_tool", kind: .buildCache, note: "Caché de Dart y Flutter", safe: true, requires: ["pubspec.yaml"]),
+        Pattern(name: "build", kind: .buildOutput, note: "Salida de build de Flutter", safe: true, requires: ["pubspec.yaml"]),
+        Pattern(name: "Pods", kind: .dependencies, note: "Dependencias de CocoaPods", safe: false, requires: ["Podfile"]),
         Pattern(name: "node_modules", kind: .dependencies, note: "Dependencias instaladas", safe: false, requires: ["package.json"]),
         Pattern(name: ".venv", kind: .virtualEnv, note: "Entorno virtual de Python", safe: false, requires: []),
         Pattern(name: "venv", kind: .virtualEnv, note: "Entorno virtual de Python", safe: false, requires: ["requirements.txt", "pyproject.toml"]),
@@ -120,6 +123,9 @@ public enum CacheScanner {
             return pm == "npm" ? "npm ci" : "\(pm) install"
         case ".venv", "venv": return "uv sync / pip install -r requirements.txt"
         case "target": return "cargo build"
+        case ".dart_tool": return "flutter pub get"
+        case "build" where FileManager.default.fileExists(atPath: dir + "/pubspec.yaml"): return "flutter build / flutter run"
+        case "Pods": return "pod install"
         case "dist", ".output", "storybook-static", "coverage": return "Se vuelve a generar con el build"
         default: return "Se regenera solo en el próximo dev/build"
         }

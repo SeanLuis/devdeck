@@ -141,6 +141,49 @@ struct GitWorkTests {
         #expect(ProjectIdentity.named(root: "/code/shop").parent == nil)
     }
 
+    @Test func findsWorktreesFromGitsRecordsAndMergedAgentBranches() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("devdeck-wt-" + UUID().uuidString)
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let repoPath = root + "/shop"
+        let env = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "PATH": "/usr/bin:/bin", "HOME": root]
+        func git(_ args: String...) async -> Bool { await Shell.run(GitWork.git, args, env: env, timeout: 30).ok }
+        #expect(await git("init", "-q", "-b", "main", repoPath))
+        try "one".write(toFile: repoPath + "/a.txt", atomically: true, encoding: .utf8)
+        #expect(await git("-C", repoPath, "add", "."))
+        #expect(await git("-C", repoPath, "commit", "-q", "-m", "first"))
+        // One inside the repo where Claude Code puts them, one outside it, and a merged agent branch nobody uses.
+        #expect(await git("-C", repoPath, "worktree", "add", "-q", "-b", "claude/inside", repoPath + "/.claude/worktrees/inside"))
+        #expect(await git("-C", repoPath, "worktree", "add", "-q", "-b", "codex/outside", root + "/elsewhere/outside"))
+        #expect(await git("-C", repoPath, "branch", "claude/done"))
+        #expect(await git("-C", repoPath, "branch", "feature/mine"))
+
+        let linked = GitWork.linkedWorktrees(of: repoPath).map { ($0 as NSString).lastPathComponent }
+        #expect(Set(linked) == ["inside", "outside"])
+        let found = ProjectDiscovery.scan(roots: [root])
+        #expect(found.filter { $0.parent != nil }.count == 2)
+        #expect(found.filter { $0.root.hasSuffix("/outside") }.count == 1)
+
+        let repo = try #require(await GitWork.repo(containing: repoPath, env: env, measure: false))
+        // Checked out in a worktree, or not an agent's: not offered.
+        #expect(repo.mergedAgentBranches == ["claude/done"])
+        #expect(await GitWork.deleteBranches(repo.mergedAgentBranches, in: repo, env: env) == ["claude/done"])
+        #expect(GitWork.agentBranches("claude/a\nfeature/b\ncodex/c\n", checkedOut: ["codex/c"]) == ["claude/a"])
+    }
+
+    @Test func theCheckupOnlyOffersWorktreesThatLoseNothing() {
+        var tree = GitWorktree(path: "/code/shop/.claude/worktrees/x")
+        #expect(CheckupRules.worktreeOffer(tree, attended: false) == (true, true))
+        #expect(CheckupRules.worktreeOffer(tree, attended: true) == (false, false))
+        tree.unmergedCommits = 1
+        #expect(CheckupRules.worktreeOffer(tree, attended: false) == (false, false))
+        tree.unmergedCommits = 0; tree.locked = true
+        #expect(CheckupRules.worktreeOffer(tree, attended: false) == (false, false))
+        #expect(CheckupRules.worthReminding(count: 3, bytes: 0) && CheckupRules.worthReminding(count: 1, bytes: 600 << 20))
+        #expect(!CheckupRules.worthReminding(count: 2, bytes: 100 << 20))
+    }
+
     @Test func syncedMeansNothingMainLacks() {
         var tree = GitWorktree(path: "/code/shop/.claude/worktrees/x")
         #expect(tree.isSynced && !tree.holdsWork)
@@ -203,6 +246,9 @@ struct GitWorkTests {
         #expect(extra.unmergedCommits == 1 && extra.changes == 0 && extra.holdsWork && !extra.isSynced)
         #expect(!(await GitWork.remove(extra, from: repo, env: env)).ok)
         #expect(await GitWork.removeSynced(in: GitRepo(root: repoPath, worktrees: [extra]), env: env).removed.isEmpty)
+        // The patch of one file against main, for the diff the person opens.
+        let current = try #require(await GitWork.repo(containing: repoPath, env: env))
+        #expect(await GitWork.patch(of: "b.txt", in: extra, against: current.mainHead, env: env).contains("+new"))
         // Merged into main: synced, and removing it loses nothing.
         #expect(await git("-C", repoPath, "merge", "-q", "feature"))
         extra = try #require(await GitWork.repo(containing: root + "/wt", env: env)?.worktrees.first { !$0.isMain })

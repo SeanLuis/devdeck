@@ -160,6 +160,8 @@ struct KillButton: View {
     let message: String
     var label: String = L("Cerrar")
     var compact = false
+    /// The icon in compact mode.
+    var symbol = "xmark.circle.fill"
     let action: () async -> Void
     @State private var confirming = false
     @State private var running = false
@@ -171,7 +173,7 @@ struct KillButton: View {
             if running {
                 ProgressView().controlSize(.small)
             } else if compact {
-                Image(systemName: "xmark.circle.fill")
+                Image(systemName: symbol)
             } else {
                 Label(label, systemImage: "xmark.circle")
             }

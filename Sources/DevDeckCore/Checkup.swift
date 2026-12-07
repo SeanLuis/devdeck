@@ -16,6 +16,8 @@ public enum CheckupGroup: String, CaseIterable, Sendable, Codable {
     case xcode
     /// Builds and dependencies of projects nobody has touched in months.
     case abandoned
+    /// Worktrees agents made for their subagents: the ones already merged go without losing anything.
+    case worktrees
     /// Processes an agent started and left running after it was gone.
     case leftovers
     /// Memory held out of RAM by apps and servers that would return it if restarted.
@@ -26,7 +28,7 @@ public enum CheckupGroup: String, CaseIterable, Sendable, Codable {
     /// Disk groups count toward the disk total; the rest toward memory.
     public var isDisk: Bool {
         switch self {
-        case .toolCaches, .projectBuilds, .dependencies, .history, .docker, .xcode, .abandoned: return true
+        case .toolCaches, .projectBuilds, .dependencies, .history, .docker, .xcode, .abandoned, .worktrees: return true
         case .leftovers, .swap, .leaks: return false
         }
     }
@@ -56,6 +58,16 @@ public enum CheckupRules {
         guard !running, let last = lastTouched else { return false }
         return now.timeIntervalSince(last) > abandonedAfter
     }
+
+    /// A worktree is ticked only when removing it loses nothing and no agent is in it; one holding work is shown, never offered.
+    public static func worktreeOffer(_ tree: GitWorktree, attended: Bool) -> (selectable: Bool, preselected: Bool) {
+        guard !tree.isMain, !tree.locked, !attended else { return (false, false) }
+        if tree.missing || tree.isSynced { return (true, true) }
+        return (false, false)
+    }
+
+    /// Enough merged worktrees on disk to be worth a reminder.
+    public static func worthReminding(count: Int, bytes: UInt64) -> Bool { count >= 3 || bytes >= 500 << 20 }
 
     /// A leftover listening on a port may still be serving someone: it is shown, not ticked.
     public static func preselected(_ leftover: AgentLeftover) -> Bool { leftover.ports.isEmpty }

@@ -710,9 +710,11 @@ private struct PanelTitle: View {
 let actionsWidth: CGFloat = 26 * 3 + 6 * 2
 
 struct RowActions<Content: View>: View {
+    /// How many 26-point buttons the slot holds.
+    var slots = 3
     @ViewBuilder var content: () -> Content
     var body: some View {
-        HStack(spacing: 6) { content() }.frame(width: actionsWidth, alignment: .trailing)
+        HStack(spacing: 6) { content() }.frame(width: 26 * CGFloat(slots) + 6 * CGFloat(slots - 1), alignment: .trailing)
     }
 }
 

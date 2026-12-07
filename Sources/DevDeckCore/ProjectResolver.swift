@@ -121,13 +121,9 @@ public enum ProjectDiscovery {
             if fm.fileExists(atPath: dir + "/.git")
                 || (depth > 0 && ProjectResolver.manifests.contains(where: { fm.fileExists(atPath: dir + "/" + $0) })) {
                 found.append(.named(root: dir))
-                // Worktrees the agents made live inside the repo; they are listed under it.
-                for (_, folder) in WorktreeOwner.folders {
-                    let worktrees = dir + "/" + folder
-                    guard let items = try? fm.contentsOfDirectory(atPath: worktrees) else { continue }
-                    for item in items where !item.hasPrefix(".") && fm.fileExists(atPath: "\(worktrees)/\(item)/.git") {
-                        found.append(.named(root: "\(worktrees)/\(item)"))
-                    }
+                // Its worktrees, wherever the agent put them, are listed under it.
+                for path in GitWork.linkedWorktrees(of: dir) {
+                    found.append(ProjectIdentity(root: path, name: "\((dir as NSString).lastPathComponent) ⎇ \((path as NSString).lastPathComponent)", parent: dir))
                 }
                 continue
             }
@@ -142,6 +138,10 @@ public enum ProjectDiscovery {
                 }
             }
         }
-        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        // A worktree outside its repo is also found on its own by the walk: keep it once, under its repo.
+        let linked = Set(found.filter(\.isWorktree).map(\.root))
+        var seen = Set<String>()
+        return found.filter { ($0.isWorktree || !linked.contains($0.root)) && seen.insert($0.root).inserted }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }

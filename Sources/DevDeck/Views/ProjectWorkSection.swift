@@ -9,6 +9,8 @@ struct ProjectWork: Equatable {
     /// Sessions that worked anywhere in the project, newest first.
     var sessions: [SessionEntry] = []
     var measured = false
+    /// Builds and dependencies inside each extra worktree, by its path: what makes a worktree heavy.
+    var builds: [String: [CacheEntry]] = [:]
 }
 
 extension AppModel {
@@ -28,6 +30,12 @@ extension AppModel {
                 var work = ProjectWork()
                 work.repo = await GitWork.repo(containing: root, env: env, measure: measure)
                 work.measured = measure
+                if measure {
+                    for tree in work.repo?.worktrees ?? [] where !tree.isMain && !tree.missing {
+                        let found = await CacheScanner.scanProject(.named(root: tree.path)).filter { $0.kind != .agentData }
+                        if !found.isEmpty { work.builds[tree.path] = found }
+                    }
+                }
                 let trees = work.repo?.worktrees ?? []
                 let base = (root as NSString).standardizingPath
                 for entry in library {
@@ -68,12 +76,50 @@ extension AppModel {
     func removeWorktree(_ worktree: GitWorktree, from repo: GitRepo, project root: String, force: Bool = false) async {
         let result = await GitWork.remove(worktree, from: repo, env: loginEnv, force: force)
         if result.ok {
+            // Merged agent branch: nothing on it main lacks, so it goes too (`branch -d` refuses otherwise).
+            if worktree.isSynced, let branch = worktree.branch, GitWork.agentBranchPrefixes.contains(where: { branch.hasPrefix($0) }) {
+                _ = await GitWork.deleteBranches([branch], in: repo, env: loginEnv)
+            }
             show(L("Worktree quitado: %@", worktree.branch ?? (worktree.path as NSString).lastPathComponent))
         } else {
             let detail = (result.stderr.isEmpty ? result.stdout : result.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
             show(L("Git no lo quitó: %@", String(detail.suffix(180))))
         }
         await loadProjectWork(root: root)
+    }
+
+    /// Empties the builds and dependencies of a worktree; the worktree and its work stay.
+    func cleanWorktreeBuilds(_ entries: [CacheEntry], project root: String) async {
+        var freed: UInt64 = 0
+        for entry in entries { freed += await clean(entry, report: false) }
+        show(L("Builds del worktree borrados · %@ liberados", Fmt.bytes(freed)))
+        await loadProjectWork(root: root)
+    }
+
+    /// Deletes agent branches already in the main checkout. `git branch -d` refuses any that is not.
+    func deleteMergedBranches(in repo: GitRepo, project root: String) async {
+        let deleted = await GitWork.deleteBranches(repo.mergedAgentBranches, in: repo, env: loginEnv)
+        show(plural(deleted.count, "%d rama borrada", "%d ramas borradas"))
+        await loadProjectWork(root: root)
+    }
+
+    /// Writes a worktree file's changes against main to a patch and opens it in the app for `.diff` files.
+    /// A new file has no patch against main: the file itself opens.
+    func openDiff(_ file: GitDiffFile, in worktree: GitWorktree, repo: GitRepo) async {
+        let path = worktree.path + "/" + file.path
+        guard file.status != "?" else { NSWorkspace.shared.open(URL(fileURLWithPath: path)); return }
+        let patch = await GitWork.patch(of: file.path, in: worktree, against: repo.mainHead, env: loginEnv)
+        guard !patch.isEmpty else { show(L("Sin diferencias en %@", file.path)); return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("devdeck-diffs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = ((worktree.branch ?? worktree.head) + "-" + file.path).map { $0.isLetter || $0.isNumber || $0 == "." ? $0 : "-" }
+        let url = folder.appendingPathComponent(String(name) + ".diff")
+        do {
+            try patch.write(to: url, atomically: true, encoding: .utf8)
+            NSWorkspace.shared.open(url)
+        } catch {
+            show(L("No se pudo abrir el diff: %@", error.localizedDescription))
+        }
     }
 
     /// Removes every worktree of the project already in main, idle and with no agent in it.
@@ -133,7 +179,7 @@ struct ProjectWorkSection: View {
                             ForEach(entry.worktrees) { worktree in
                                 WorktreeRow(root: root, repo: repo, worktree: worktree,
                                             live: live.filter { deepest($0.cwd, in: repo)?.path == worktree.path },
-                                            last: work?.lastSession[worktree.path])
+                                            last: work?.lastSession[worktree.path], builds: work?.builds[worktree.path] ?? [])
                                     .padding(.leading, 14)
                             }
                         }
@@ -150,6 +196,22 @@ struct ProjectWorkSection: View {
                                 .buttonStyle(.pill)
                             }
                             .padding(.top, 4)
+                        }
+                        if !repo.mergedAgentBranches.isEmpty {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.triangle.merge").font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).frame(width: 16)
+                                Text(plural(repo.mergedAgentBranches.count, "%d rama de agente ya mezclada", "%d ramas de agentes ya mezcladas"))
+                                    .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
+                                    .help(repo.mergedAgentBranches.joined(separator: "\n"))
+                                Spacer()
+                                KillButton(title: L("¿Borrar %d ramas ya mezcladas?", repo.mergedAgentBranches.count),
+                                           message: L("Todo lo que tienen ya está en %@ y ningún worktree las usa. Git se niega a borrar cualquiera que no lo esté.", repo.main?.branch ?? "main"),
+                                           label: L("Borrar ramas")) {
+                                    await model.deleteMergedBranches(in: repo, project: root)
+                                }
+                                .buttonStyle(.pill)
+                            }
+                            .padding(.top, 6)
                         }
                     }
                 }
@@ -189,12 +251,13 @@ struct WorktreeRow: View {
     let worktree: GitWorktree
     let live: [LiveAgentSession]
     let last: SessionEntry?
+    var builds: [CacheEntry] = []
     @State private var showDiff = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             row
-            if showDiff, !worktree.diff.isEmpty { DiffList(worktree: worktree, main: repo.main?.branch ?? "main") }
+            if showDiff, !worktree.diff.isEmpty { DiffList(worktree: worktree, repo: repo) }
         }
     }
 
@@ -253,7 +316,17 @@ struct WorktreeRow: View {
             Text(worktree.sizeBytes.map(Fmt.bytes) ?? "").font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondaryText)
                 .frame(width: 70, alignment: .trailing)
                 .help(worktree.isMain ? "" : L("Lo que ocupa en disco esta copia, con sus dependencias y builds"))
-            RowActions {
+            RowActions(slots: 4) {
+            if !builds.isEmpty, live.isEmpty {
+                let bytes = builds.reduce(0) { $0 + $1.sizeBytes }
+                KillButton(title: L("¿Borrar los builds de %@?", worktree.branch ?? (worktree.path as NSString).lastPathComponent),
+                           message: L("Se borran %@ (%@). El código y los commits se quedan; se regeneran al instalar o compilar.",
+                                      builds.map(\.label).joined(separator: ", "), Fmt.bytes(bytes)),
+                           label: L("Borrar builds (%@)", Fmt.bytes(bytes)), compact: true, symbol: "paintbrush") {
+                    await model.cleanWorktreeBuilds(builds, project: root)
+                }
+                .buttonStyle(.icon(tint: Theme.warning))
+            }
             if !worktree.isMain, !worktree.missing {
                 Button { model.openTerminal(at: worktree.path) } label: { Image(systemName: "terminal") }
                     .buttonStyle(.icon).help(L("Abre una terminal en la carpeta de este worktree"))
@@ -268,8 +341,10 @@ struct WorktreeRow: View {
                            message: unmerged > 0
                                ? L("Tiene %d commit(s) que %@ no tiene%@. Si no están en otra rama, se pierden al quitarlo.", unmerged, main,
                                    worktree.branch == nil ? L(" y no hay rama que los guarde") : "")
+                               : worktree.isSynced && GitWork.agentBranchPrefixes.contains(where: { (worktree.branch ?? "").hasPrefix($0) })
+                               ? L("Se borra su carpeta y su rama %@. Todo lo que tenían ya está en %@: no se pierde nada.", worktree.branch ?? "", main)
                                : L("Se borra su carpeta; la rama y sus commits se quedan. Git se niega si hay cambios sin confirmar."),
-                           label: L("Quitar worktree"), compact: true) {
+                           label: L("Quitar worktree"), compact: true, symbol: "trash") {
                     await model.removeWorktree(worktree, from: repo, project: root, force: unmerged > 0)
                 }
                 // Red when removing it is the obvious move; warning when it would lose work.
@@ -299,15 +374,15 @@ struct WorktreeRow: View {
 
 /// The files a worktree changes against the main checkout, committed or not.
 struct DiffList: View {
+    @Environment(AppModel.self) private var model
     let worktree: GitWorktree
-    let main: String
+    let repo: GitRepo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(worktree.diff, id: \.self) { file in
-                HStack(spacing: 8) {
-                    Text(file.status).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(color(file.status)).frame(width: 12)
-                    Text(file.path).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                DiffFileRow(file: file, color: color(file.status)) {
+                    Task { await model.openDiff(file, in: worktree, repo: repo) }
                 }
             }
             if worktree.diffTruncated {
@@ -324,5 +399,30 @@ struct DiffList: View {
         case "D": return Theme.danger
         default: return Theme.warning
         }
+    }
+}
+
+/// One changed file: click it to see what changed against main.
+private struct DiffFileRow: View {
+    let file: GitDiffFile
+    let color: Color
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                Text(file.status).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(color).frame(width: 12)
+                Text(file.path).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(hovering ? Theme.ink(0.95) : Theme.ink(0.75))
+                    .underline(hovering)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(file.status == "?" ? L("Archivo nuevo: lo abre") : L("Abre los cambios de este archivo frente a la rama principal"))
     }
 }
