@@ -1670,5 +1670,7 @@ extension L10n {
         "Caché de Dart y Flutter": "Dart and Flutter cache",
         "Salida de build de Flutter": "Flutter build output",
         "Dependencias de CocoaPods": "CocoaPods dependencies",
+        "Ocultar sus worktrees": "Hide its worktrees",
+        "Mostrar sus worktrees": "Show its worktrees",
     ]
 }

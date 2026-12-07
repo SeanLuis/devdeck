@@ -81,21 +81,22 @@ struct ProjectsView: View {
 struct ProjectTree: View {
     let projects: [ProjectIdentity]
     let all: [ProjectIdentity]
+    /// Repositories whose worktrees are shown. Folded by default, so the list stays one row per project.
+    @State private var expanded: Set<String> = []
 
     var body: some View {
         let roots = Set(all.map(\.root))
         let tops = projects.filter { $0.parent.map { !roots.contains($0) } ?? true }
         let children = Dictionary(grouping: all.filter { $0.parent != nil }, by: { $0.parent! })
+        // Plain rows instead of a DisclosureGroup: its arrow sits outside the row, on the left, and breaks the alignment.
         ForEach(tops) { project in
-            if let trees = children[project.root], !trees.isEmpty {
-                DisclosureGroup {
-                    ForEach(trees) { ProjectRow(project: $0, nested: true).tag($0.root) }
-                } label: {
-                    ProjectRow(project: project, worktrees: trees.count)
-                }
+            let trees = children[project.root] ?? []
+            ProjectRow(project: project, worktrees: trees.count, expanded: trees.isEmpty ? nil : Binding(
+                get: { expanded.contains(project.root) },
+                set: { open in withAnimation(.easeOut(duration: 0.15)) { if open { expanded.insert(project.root) } else { expanded.remove(project.root) } } }))
                 .tag(project.root)
-            } else {
-                ProjectRow(project: project).tag(project.root)
+            if expanded.contains(project.root) {
+                ForEach(trees) { ProjectRow(project: $0, nested: true).tag($0.root) }
             }
         }
     }
@@ -108,6 +109,8 @@ struct ProjectRow: View {
     var nested = false
     /// How many worktrees hang from it, when it is a repository with some.
     var worktrees = 0
+    /// Whether its worktrees are shown; nil when it has none to show.
+    var expanded: Binding<Bool>? = nil
 
     var body: some View {
         let group = model.snapshot.group(forProject: project.root)
@@ -128,7 +131,21 @@ struct ProjectRow: View {
             if let ports = group?.ports, !ports.isEmpty {
                 Text(verbatim: ":\(ports[0].port)").font(.caption.monospacedDigit()).foregroundStyle(.blue)
             }
+            if let expanded {
+                Button { expanded.wrappedValue.toggle() } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.tertiaryText)
+                .help(expanded.wrappedValue ? L("Ocultar sus worktrees") : L("Mostrar sus worktrees"))
+            }
         }
+        // A worktree hangs from its repository: indented so its dot lines up under the repository's name.
+        .padding(.leading, nested ? 16 : 0)
     }
 
     /// Not running: where it is, and for a repository how many worktrees hang from it; for a worktree, who made it.
