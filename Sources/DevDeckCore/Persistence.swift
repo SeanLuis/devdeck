@@ -280,4 +280,8 @@ public final class JSONStore: @unchecked Sendable {
         guard let data = try? encoder.encode(value) else { return }
         try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
     }
+
+    public func remove(_ name: String) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    }
 }

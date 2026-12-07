@@ -99,7 +99,7 @@ struct CheckupCallout: View {
     private func detail(found: Bool) -> String {
         if model.checkupRunning { return model.cacheScanProgress ?? model.checkupProgress ?? "" }
         guard model.checkupDate != nil else {
-            return L("En un minuto mide cachés, builds, Docker, procesos olvidados y memoria retenida. No borra nada sin preguntarte.")
+            return L("En un minuto mide cachés, builds, Docker, Xcode, procesos olvidados y memoria retenida. No borra nada sin preguntarte.")
         }
         if found {
             let memory = model.checkupSelectedBytes(disk: false)
@@ -132,7 +132,7 @@ private struct CheckupStepsList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(CheckupStep.allCases, id: \.rawValue) { step in
+            ForEach(CheckupStep.allCases.filter { $0 != .xcode || model.xcodeAvailable }, id: \.rawValue) { step in
                 let state = step.rawValue < model.checkupStep ? 2 : step.rawValue == model.checkupStep ? 1 : 0
                 HStack(spacing: 8) {
                     Group {

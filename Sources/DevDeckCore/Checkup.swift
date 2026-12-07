@@ -12,6 +12,8 @@ public enum CheckupGroup: String, CaseIterable, Sendable, Codable {
     case history
     /// Docker's build cache and the images no container uses.
     case docker
+    /// Simulators nobody uses, runtimes no simulator is built on, and the folders Xcode fills.
+    case xcode
     /// Builds and dependencies of projects nobody has touched in months.
     case abandoned
     /// Processes an agent started and left running after it was gone.
@@ -24,7 +26,7 @@ public enum CheckupGroup: String, CaseIterable, Sendable, Codable {
     /// Disk groups count toward the disk total; the rest toward memory.
     public var isDisk: Bool {
         switch self {
-        case .toolCaches, .projectBuilds, .dependencies, .history, .docker, .abandoned: return true
+        case .toolCaches, .projectBuilds, .dependencies, .history, .docker, .xcode, .abandoned: return true
         case .leftovers, .swap, .leaks: return false
         }
     }
@@ -57,6 +59,69 @@ public enum CheckupRules {
 
     /// A leftover listening on a port may still be serving someone: it is shown, not ticked.
     public static func preselected(_ leftover: AgentLeftover) -> Bool { leftover.ports.isEmpty }
+
+    /// What the checkup lists for Xcode. DerivedData is left out: it is already a tool cache.
+    /// Ticked: simulators Xcode can no longer start, and caches that come back on their own. Runtimes, idle simulators,
+    /// device symbols and archives are listed unticked: each means a download of several GB or work that does not come back.
+    public static func xcodeItems(_ report: XcodeReport, now: Date = Date()) -> [XcodeCheckupItem] {
+        var items: [XcodeCheckupItem] = []
+        let unavailable = report.simulators.filter { !$0.isAvailable }
+        if !unavailable.isEmpty {
+            items.append(XcodeCheckupItem(id: "xcode:unavailable", title: L("Simuladores no disponibles (%@)", "\(unavailable.count)"),
+                                          detail: L("Su runtime ya no está instalado; Xcode no puede arrancarlos"), bytes: unavailable.reduce(0) { $0 + $1.dataPathSize },
+                                          note: nil, preselected: true, action: .deleteUnavailable))
+        }
+        for runtime in report.orphanRuntimes {
+            items.append(XcodeCheckupItem(id: "xcode:runtime:" + runtime.id, title: L("Runtime %@", runtime.name), detail: L("Ningún simulador lo usa"),
+                                          bytes: runtime.sizeBytes, note: L("Se vuelve a descargar si hace falta"), preselected: false, action: .deleteRuntime(runtime)))
+        }
+        for sim in report.simulators where sim.isAvailable && !sim.isBooted && sim.dataPathSize > 100 << 20 {
+            let idle = sim.lastUsedAt.map { now.timeIntervalSince($0) > XcodeProbe.idleAfter } ?? true
+            guard idle else { continue }
+            items.append(XcodeCheckupItem(id: "xcode:sim:" + sim.udid, title: "\(sim.name) · \(sim.runtimeName)",
+                                          detail: sim.lastUsedAt.map { L("sin usar desde hace %@", Fmt.duration(since: $0, now: now)) } ?? L("nunca usado"),
+                                          bytes: sim.dataPathSize, note: L("Sus apps y datos no se recuperan"), preselected: false, action: .deleteSimulator(sim)))
+        }
+        for folder in report.folders where folder.label != "DerivedData" {
+            switch folder.kind {
+            case .cache:
+                items.append(XcodeCheckupItem(id: "xcode:folder:" + folder.path, title: folder.label, detail: L(folder.note), bytes: folder.sizeBytes,
+                                              note: nil, preselected: true, action: .empty(path: folder.path, label: folder.label)))
+            case .deviceSupport:
+                for item in folder.items {
+                    items.append(XcodeCheckupItem(id: "xcode:support:" + item.path, title: "\(folder.label) · \(item.name)", detail: L(folder.note),
+                                                  bytes: item.sizeBytes, note: L(folder.regenerate), preselected: false, action: .remove(path: item.path, label: item.name)))
+                }
+                if folder.items.isEmpty {
+                    items.append(XcodeCheckupItem(id: "xcode:folder:" + folder.path, title: folder.label, detail: L(folder.note), bytes: folder.sizeBytes,
+                                                  note: L(folder.regenerate), preselected: false, action: .empty(path: folder.path, label: folder.label)))
+                }
+            case .artifacts:
+                items.append(XcodeCheckupItem(id: "xcode:folder:" + folder.path, title: folder.label, detail: L(folder.note), bytes: folder.sizeBytes,
+                                              note: L(folder.regenerate), preselected: false, action: .empty(path: folder.path, label: folder.label)))
+            }
+        }
+        return items
+    }
+}
+
+/// One Xcode thing the checkup can take back.
+public struct XcodeCheckupItem: Sendable {
+    public enum Action: Sendable {
+        case deleteUnavailable
+        case deleteRuntime(SimRuntime)
+        case deleteSimulator(Simulator)
+        case empty(path: String, label: String)
+        case remove(path: String, label: String)
+    }
+
+    public let id: String
+    public let title: String
+    public let detail: String
+    public let bytes: UInt64
+    public let note: String?
+    public let preselected: Bool
+    public let action: Action
 }
 
 /// What Docker could give back, from `docker system df`.
