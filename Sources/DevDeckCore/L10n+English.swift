@@ -1734,5 +1734,12 @@ extension L10n {
         "Antigravity — actualización descargada": "Antigravity — downloaded update",
         "Versión nueva de Antigravity ya descargada, a la espera de instalarse": "A new Antigravity version already downloaded, waiting to be installed",
         "Se descarga de nuevo": "Downloaded again",
+        "%@ marcado": "%@ ticked",
+        "Ahora tienes %@ libres.": "You have %@ free now.",
+        "Marca o desmarca todo el grupo": "Ticks or unticks the whole group",
+        "Ver lo que hay en %@": "See what is in %@",
+        "nada marcado": "nothing ticked",
+        "%d elemento": "%d item",
+        "%d elementos": "%d items",
     ]
 }

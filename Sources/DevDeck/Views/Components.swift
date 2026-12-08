@@ -47,6 +47,53 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
+/// Cards in adaptive columns, like `LazyVGrid(.adaptive)`, but every card in a row gets that row's tallest height
+/// (with `uniform`, every row the same), so a title that wraps or an extra line never leaves a card shorter than its
+/// neighbours. Cards fill the height they are given with `.frame(maxHeight: .infinity, alignment: .top)`.
+struct CardGrid: Layout {
+    var minimum: CGFloat
+    var spacing: CGFloat = 12
+    var uniform = false
+
+    private func columns(for width: CGFloat) -> Int {
+        guard width.isFinite, width > 0 else { return 1 }
+        return max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+
+    private func metrics(_ width: CGFloat, _ subviews: Subviews) -> (columns: Int, item: CGFloat, rows: [CGFloat]) {
+        let count = columns(for: width)
+        let item = max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: item, height: nil)).height }
+        var rows: [CGFloat] = stride(from: 0, to: heights.count, by: count).map { start in
+            heights[start..<min(start + count, heights.count)].max() ?? 0
+        }
+        if uniform, let tallest = rows.max() { rows = rows.map { _ in tallest } }
+        return (count, item, rows)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // No width, or an unbounded one (an ideal-size pass): as wide as one row of every card at its minimum.
+        let natural = minimum * CGFloat(max(subviews.count, 1)) + spacing * CGFloat(max(subviews.count - 1, 0))
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? natural
+        let m = metrics(width, subviews)
+        return CGSize(width: width, height: m.rows.reduce(0, +) + spacing * CGFloat(max(m.rows.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let m = metrics(bounds.width, subviews)
+        var y = bounds.minY
+        for (row, height) in m.rows.enumerated() {
+            for column in 0..<m.columns {
+                let index = row * m.columns + column
+                guard index < subviews.count else { break }
+                let x = bounds.minX + CGFloat(column) * (m.item + spacing)
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: m.item, height: height))
+            }
+            y += height + spacing
+        }
+    }
+}
+
 struct StatCard: View {
     let title: String
     let value: String

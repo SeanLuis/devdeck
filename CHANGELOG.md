@@ -9,6 +9,8 @@
 - Checkup: cleaning has its own view. A ring with what has been freed so far, the item being cleaned, each item's outcome (cleaned, left alone and why, failed) and a Stop button; at the end, what came back by group and what was left alone
 - Checkup: the Dock icon shows the progress while it measures or cleans, and what came back once it is done
 - Checkup: a cache a running program lives in (MCP servers started with `uvx` run from uv's cache) is no longer ticked, and cleaning skips it instead of waiting for it without end. Before, "Clean what is ticked" could stay on "1 of 36: uv" for ten minutes
+- Checkup: one card per group, all the same height, each with a tick for the whole group and what is ticked in it; clicking a card shows that group's items in a single panel with its own scroll and the "Review and clean…" button always in sight, instead of a page with every group open one below the other
+- Cards in a grid (Checkup, Caches, Agents, Xcode, Memory) are all as tall as the tallest one in their row, whatever their title or content
 - Checkup: items and groups with nothing to get back are no longer shown, and a group still being measured shows "measuring…" instead of "Zero KB"
 - Agents' temporary folders (Claude Code, Codex, Gemini, Antigravity) under Caches, globally and per project, including the repository copies Codex leaves in `~/.codex/.tmp` (only `git-…` ones untouched for a day); Flutter builds, `.dart_tool` and CocoaPods are recognized as caches
 - The main sidebar folds to its icons (⌃⌘S), with RAM and CPU as small rings

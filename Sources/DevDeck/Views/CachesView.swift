@@ -21,7 +21,7 @@ struct CachesView: View {
                         Button { Task { await model.scanCaches() } } label: { Label(L("Volver a medir"), systemImage: "arrow.clockwise") }
                     }
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
+                CardGrid(minimum: 190, uniform: true) {
                     StatCard(title: L("Cachés de proyectos"), value: Fmt.bytes(projectTotal), subtitle: L("%@ carpetas en %@ proyectos", "\(model.allProjectCaches.count)", "\(model.projectCaches.count)"), symbol: "folder")
                     StatCard(title: L("Regenerables sin riesgo"), value: Fmt.bytes(safeTotal), subtitle: ".next, .turbo, target, coverage…", symbol: "checkmark.shield", tint: .green)
                     StatCard(title: L("Cachés globales"), value: Fmt.bytes(globalTotal), subtitle: L("npm, pnpm, uv, Homebrew, Xcode, agentes…"), symbol: "globe")

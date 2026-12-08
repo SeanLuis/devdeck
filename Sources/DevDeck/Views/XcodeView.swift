@@ -46,7 +46,7 @@ struct XcodeView: View {
     private func summary(_ report: XcodeReport) -> some View {
         let processes = model.xcodeProcesses
         // Every card as tall as the tallest, pinned to the top, so titles and figures share a baseline.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+        CardGrid(minimum: 260, uniform: true) {
             SegmentCard(title: L("En disco"), symbol: "internaldrive", value: Fmt.bytes(report.totalBytes), subtitle: L("medido %@", relative(report.date)),
                         segments: diskSegments(report))
             SegmentCard(title: L("Simuladores"), symbol: "iphone", value: "\(report.simulators.count)", subtitle: Fmt.bytes(report.simulatorBytes),

@@ -35,7 +35,7 @@ struct AgentsView: View {
                 .onAppear { if !["activity", "sessions", "accounts", "usage"].contains(tab) { tab = "activity" } }
 
                 if tab == "activity" {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+                    CardGrid(minimum: 250, uniform: true) {
                         ForEach(report.installs.filter { used($0, report) }) { install in
                             AgentCard(install: install, today: report.total(agent: install.name, day: today),
                                       week: report.total(agent: install.name))
@@ -644,7 +644,7 @@ struct AgentCard: View {
             }
         }
         .padding(14)
-        .frame(minHeight: 124, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 124, maxHeight: .infinity, alignment: .topLeading)
         .glass(cornerRadius: 12)
     }
 

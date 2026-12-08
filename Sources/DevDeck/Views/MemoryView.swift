@@ -50,7 +50,7 @@ struct MemoryView: View {
                 }
 
                 if !r.insights.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+                    CardGrid(minimum: 340) {
                         ForEach(r.insights) { InsightCard(insight: $0) }
                     }
                 }
@@ -190,7 +190,7 @@ struct InsightCard: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 86, maxHeight: .infinity, alignment: .topLeading)
         .glass(cornerRadius: 12)
     }
 }

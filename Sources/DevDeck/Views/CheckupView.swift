@@ -473,8 +473,13 @@ extension AppModel {
 struct CheckupView: View {
     @Environment(AppModel.self) private var model
     @State private var confirming = false
+    /// The group whose items are shown below the cards; the first one with something in it when none is chosen.
+    @State private var chosenGroup: CheckupGroup?
+
+    private var groups: [CheckupGroup] { CheckupGroup.allCases.filter { group in model.checkupItems.contains { $0.group == group } } }
 
     var body: some View {
+        let shownGroup = chosenGroup.flatMap { groups.contains($0) ? $0 : nil } ?? groups.first
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HeroHeader(section: .checkup, title: L("Revisión"), subtitle: L("Lo que puedes recuperar de disco y memoria, revisado de una vez"))
@@ -484,11 +489,19 @@ struct CheckupView: View {
                     else { CheckupCleaningPanel(cleaning: cleaning) }
                 }
                 if !model.checkupCleaningActive {
-                    if model.checkupRunning || (model.checkupDate != nil && model.checkupCleaning == nil) {
-                        CheckupGroupGrid()
+                    if model.checkupRunning || (model.checkupDate != nil && model.checkupCleaning == nil) || (model.checkupCleaning?.finished == true && !groups.isEmpty) {
+                        CheckupGroupGrid(selected: model.checkupRunning ? nil : shownGroup) { chosenGroup = $0 }
                     }
                     if model.checkupDate != nil && !model.checkupRunning {
-                        results
+                        if let shownGroup {
+                            CheckupGroupDetail(group: shownGroup) { confirming = true }
+                        } else if model.checkupCleaning == nil {
+                            EmptyHint(title: L("Todo en orden"), symbol: "checkmark.seal", message: L("No hay nada que valga la pena recuperar ahora mismo."))
+                        }
+                        if model.checkupDockerAsleep {
+                            Label(L("Docker no está abierto: ábrelo y vuelve a revisar para medir sus imágenes y su caché."), systemImage: "info.circle")
+                                .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
+                        }
                     }
                 }
             }
@@ -497,40 +510,6 @@ struct CheckupView: View {
         }
         .sheet(isPresented: $confirming) {
             CheckupConfirmSheet { confirming = false; Task { await model.applyCheckup() } } cancel: { confirming = false }
-        }
-    }
-
-    @ViewBuilder
-    private var results: some View {
-        let disk = model.checkupSelectedBytes(disk: true)
-        let memory = model.checkupSelectedBytes(disk: false)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
-            StatCard(title: L("Disco que recuperas"), value: Fmt.bytes(disk), subtitle: L("con lo marcado"), symbol: "internaldrive", tint: Theme.success)
-            if memory > 0 {
-                StatCard(title: L("Memoria que recuperas"), value: Fmt.bytes(memory), subtitle: L("aproximado"), symbol: "memorychip")
-            }
-            StatCard(title: L("Disco libre"), value: Fmt.bytes(model.system.diskFree),
-                     subtitle: model.checkupDate.map { L("revisado %@", relative($0)) } ?? "", symbol: "externaldrive")
-        }
-        let groups = CheckupGroup.allCases.filter { group in model.checkupItems.contains { $0.group == group } }
-        if groups.isEmpty {
-            EmptyHint(title: L("Todo en orden"), symbol: "checkmark.seal", message: L("No hay nada que valga la pena recuperar ahora mismo."))
-        }
-        ForEach(groups, id: \.self) { group in
-            CheckupGroupPanel(group: group)
-        }
-        if model.checkupDockerAsleep {
-            Label(L("Docker no está abierto: ábrelo y vuelve a revisar para medir sus imágenes y su caché."), systemImage: "info.circle")
-                .font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
-        }
-        if !groups.isEmpty {
-            HStack(spacing: 12) {
-                Spacer()
-                Text(L("%@ elementos marcados", "\(model.checkupSelection.count)")).font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
-                Button(L("Revisar y limpiar…")) { confirming = true }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(model.checkupSelection.isEmpty || model.checkupBusy)
-            }
         }
     }
 }
@@ -712,7 +691,7 @@ struct CheckupSummaryPanel: View {
                     Button(L("Listo")) { model.checkupCleaning = nil }
                 }
                 if !groups.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 10)], spacing: 10) {
+                    CardGrid(minimum: 250, spacing: 10, uniform: true) {
                         ForEach(groups, id: \.0) { group, bytes in
                             HStack(spacing: 8) {
                                 Image(systemName: group.symbol).font(.system(size: 12)).foregroundStyle(Theme.secondaryText).frame(width: 16)
@@ -752,46 +731,77 @@ struct CheckupSummaryPanel: View {
 /// What each group holds so far: measured live while the checkup runs, a summary once it is done.
 private struct CheckupGroupGrid: View {
     @Environment(AppModel.self) private var model
+    /// The group shown below; nil while measuring, when the cards are only progress.
+    var selected: CheckupGroup?
+    var choose: (CheckupGroup) -> Void = { _ in }
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], spacing: 12) {
-            // Once measured, a group with nothing in it is not worth a card.
-            let shown = CheckupGroup.allCases.filter { group in
-                guard group != .xcode || model.xcodeAvailable else { return false }
-                let live = model.liveCheckup(group)
-                return live.state != .done || live.bytes > 0
-            }
-            ForEach(shown, id: \.self) { group in
-                let live = model.liveCheckup(group)
-                let measured = live.state == .done || live.bytes > 0
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: group.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondaryText).frame(width: 18)
-                        Text(group.title).font(.system(size: 12, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        switch live.state {
-                        case .pending: Image(systemName: "circle").font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
-                        case .measuring: ProgressView().controlSize(.mini)
-                        case .done: Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(live.count > 0 ? Theme.success : Theme.tertiaryText)
-                        }
-                    }
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(measured ? Fmt.bytes(live.bytes) : "—")
-                            .font(.system(size: 22, weight: .semibold).monospacedDigit()).contentTransition(.numericText())
-                        if live.count > 0 {
-                            Text(L("%@ elementos", "\(live.count)")).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
-                        }
-                    }
-                    Text(live.state == .pending ? L("en espera") : live.state == .measuring ? L("midiendo…") : group.isDisk ? L("disco") : L("memoria"))
-                        .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).lineLimit(1)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glass(cornerRadius: 10)
-                .opacity(live.state == .pending ? 0.6 : 1)
-            }
+        // Once measured, a group with nothing in it is not worth a card.
+        let shown = CheckupGroup.allCases.filter { group in
+            guard group != .xcode || model.xcodeAvailable else { return false }
+            let live = model.liveCheckup(group)
+            return live.state != .done || live.bytes > 0
+        }
+        CardGrid(minimum: 200, uniform: true) {
+            ForEach(shown, id: \.self) { group in card(group) }
         }
         .animation(.easeOut(duration: 0.25), value: model.checkupStep)
+    }
+
+    private func card(_ group: CheckupGroup) -> some View {
+        let live = model.liveCheckup(group)
+        let measured = live.state == .done || live.bytes > 0
+        let items = model.checkupItems.filter { $0.group == group && $0.selectable }
+        let ticked = items.filter { model.checkupSelection.contains($0.id) }
+        let tickedBytes = ticked.reduce(UInt64(0)) { $0 + $1.bytes }
+        let isSelected = selected == group
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: group.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondaryText).frame(width: 18)
+                Text(group.title).font(.system(size: 12, weight: .medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if model.checkupRunning {
+                    switch live.state {
+                    case .pending: Image(systemName: "circle").font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
+                    case .measuring: ProgressView().controlSize(.mini)
+                    case .done: Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.success)
+                    }
+                } else if !items.isEmpty {
+                    // Ticks the whole group from its card.
+                    Toggle(sources: items.map { model.checkupBinding($0) }, isOn: \.self) { EmptyView() }
+                        .toggleStyle(.checkbox).labelsHidden()
+                        .help(L("Marca o desmarca todo el grupo"))
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(measured ? Fmt.bytes(live.bytes) : "—")
+                    .font(.system(size: 22, weight: .semibold).monospacedDigit()).contentTransition(.numericText())
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                if live.count > 0 {
+                    Text(plural(live.count, "%d elemento", "%d elementos")).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).lineLimit(1)
+                }
+            }
+            Group {
+                if model.checkupRunning {
+                    Text(live.state == .pending ? L("en espera") : live.state == .measuring ? L("midiendo…") : group.isDisk ? L("disco") : L("memoria"))
+                        .foregroundStyle(Theme.tertiaryText)
+                } else if tickedBytes > 0 {
+                    Text(L("%@ marcado", Fmt.bytes(tickedBytes))).foregroundStyle(Theme.secondaryText)
+                } else {
+                    Text(items.isEmpty ? L("solo informativo") : L("nada marcado")).foregroundStyle(Theme.tertiaryText)
+                }
+            }
+            .font(.system(size: 11)).lineLimit(1)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
+        .glass(cornerRadius: 10)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.tint.opacity(isSelected ? 0.8 : 0), lineWidth: 1.5))
+        .opacity(live.state == .pending && model.checkupRunning ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture { if !model.checkupRunning { choose(group) } }
+        .help(model.checkupRunning ? "" : L("Ver lo que hay en %@", group.title))
     }
 }
 
@@ -823,24 +833,33 @@ extension AppModel {
     }
 }
 
-/// One group: a checkbox for all of it, its total, and its items when opened.
-private struct CheckupGroupPanel: View {
+extension AppModel {
+    func checkupBinding(_ item: CheckupItem) -> Binding<Bool> {
+        Binding(get: { self.checkupSelection.contains(item.id) },
+                set: { on in if on { self.checkupSelection.insert(item.id) } else { self.checkupSelection.remove(item.id) } })
+    }
+}
+
+/// The chosen group: what it holds, each item with its tick, in a list of fixed height with its own scroll,
+/// and the button that reviews and cleans everything ticked, always in sight.
+private struct CheckupGroupDetail: View {
     @Environment(AppModel.self) private var model
     let group: CheckupGroup
-    @State private var expanded: Bool?
+    let clean: () -> Void
+    /// Past this many rows the list scrolls inside the panel instead of stretching the page.
+    private let visibleRows = 8
 
     var body: some View {
         let items = model.checkupItems.filter { $0.group == group }.sorted { $0.bytes > $1.bytes }
         let selectable = items.filter(\.selectable)
-        let total = items.filter(\.selectable).reduce(UInt64(0)) { $0 + $1.bytes }
-        let open = expanded ?? (items.count <= 4)
+        let total = selectable.reduce(UInt64(0)) { $0 + $1.bytes }
         Panel {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
                     if selectable.isEmpty {
                         Image(systemName: group.symbol).font(.system(size: 13)).foregroundStyle(Theme.secondaryText).frame(width: 18)
                     } else {
-                        Toggle(sources: selectable.map(binding), isOn: \.self) { EmptyView() }
+                        Toggle(sources: selectable.map { model.checkupBinding($0) }, isOn: \.self) { EmptyView() }
                             .toggleStyle(.checkbox).labelsHidden()
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -854,36 +873,36 @@ private struct CheckupGroupPanel: View {
                     if total > 0 {
                         Text(Fmt.bytes(total)).font(.system(size: 13, weight: .medium).monospacedDigit())
                     }
-                    Button { expanded = !open } label: {
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.tertiaryText)
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                            .frame(width: 20, height: 20).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(open ? L("Ocultar") : L("Ver detalle"))
                 }
-                if open {
-                    VStack(spacing: 0) {
-                        ForEach(items) { item in
-                            Divider().padding(.leading, 28)
-                            row(item)
-                        }
+                .padding(.bottom, 8)
+                let list = VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        Divider().padding(.leading, 28)
+                        row(item)
                     }
-                    .padding(.top, 8)
                 }
+                if items.count > visibleRows {
+                    ScrollView { list }.frame(height: CGFloat(visibleRows) * 44)
+                } else {
+                    list
+                }
+                Divider()
+                HStack(spacing: 12) {
+                    Text(L("%@ elementos marcados", "\(model.checkupSelection.count)")).font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    Button(L("Revisar y limpiar…"), action: clean)
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(model.checkupSelection.isEmpty || model.checkupBusy)
+                }
+                .padding(.top, 12)
             }
-            .animation(.easeOut(duration: 0.15), value: open)
         }
-    }
-
-    private func binding(_ item: CheckupItem) -> Binding<Bool> {
-        Binding(get: { model.checkupSelection.contains(item.id) },
-                set: { on in if on { model.checkupSelection.insert(item.id) } else { model.checkupSelection.remove(item.id) } })
+        .id(group)
     }
 
     private func row(_ item: CheckupItem) -> some View {
         HStack(alignment: .center, spacing: 10) {
-            Toggle("", isOn: binding(item)).toggleStyle(.checkbox).labelsHidden()
+            Toggle("", isOn: model.checkupBinding(item)).toggleStyle(.checkbox).labelsHidden()
                 .disabled(!item.selectable)
                 .opacity(item.selectable ? 1 : 0)
             VStack(alignment: .leading, spacing: 1) {
@@ -896,8 +915,7 @@ private struct CheckupGroupPanel: View {
             }
             Text(Fmt.bytes(item.bytes)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.secondaryText)
                 .frame(width: 72, alignment: .trailing)
-            Color.clear.frame(width: 20, height: 1)
         }
-        .padding(.vertical, 7)
+        .frame(minHeight: 43)
     }
 }

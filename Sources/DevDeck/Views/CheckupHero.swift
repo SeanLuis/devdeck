@@ -124,8 +124,9 @@ struct CheckupCallout: View {
         }
         if found {
             let memory = model.checkupSelectedBytes(disk: false)
-            return memory > 0 ? L("Con lo marcado recuperas %@ de disco y unos %@ de memoria.", Fmt.bytes(model.checkupSelectedBytes(disk: true)), Fmt.bytes(memory))
-                              : L("Con lo marcado recuperas %@ de disco.", Fmt.bytes(model.checkupSelectedBytes(disk: true)))
+            let marked = memory > 0 ? L("Con lo marcado recuperas %@ de disco y unos %@ de memoria.", Fmt.bytes(model.checkupSelectedBytes(disk: true)), Fmt.bytes(memory))
+                                    : L("Con lo marcado recuperas %@ de disco.", Fmt.bytes(model.checkupSelectedBytes(disk: true)))
+            return marked + " " + L("Ahora tienes %@ libres.", Fmt.bytes(model.system.diskFree))
         }
         return L("No hay nada que valga la pena recuperar ahora mismo.")
     }
