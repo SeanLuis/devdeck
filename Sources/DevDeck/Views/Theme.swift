@@ -199,17 +199,39 @@ struct PillButtonStyle: ButtonStyle {
     var tint: Color = .primary
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .foregroundStyle(prominent ? Theme.background : Theme.ink(0.92))
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(prominent ? Theme.ink(configuration.isPressed ? 0.8 : 0.94)
-                                    : Theme.ink(configuration.isPressed ? 0.14 : 0.08))
-            )
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.ink(prominent ? 0 : 0.10), lineWidth: 1))
+        PillButtonBody(configuration: configuration, prominent: prominent, tint: tint)
+    }
+
+    /// Lighter on hover, darker and a touch smaller while pressed, dimmed when disabled: the same feedback as the icon buttons.
+    private struct PillButtonBody: View {
+        let configuration: Configuration
+        let prominent: Bool
+        let tint: Color
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let tinted = tint != .primary
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(prominent ? Theme.background : tinted ? tint : Theme.ink(0.92))
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(prominent ? Theme.ink(configuration.isPressed ? 0.8 : hovering ? 0.86 : 0.94)
+                              : tinted ? tint.opacity(configuration.isPressed ? 0.24 : hovering ? 0.18 : 0.10)
+                              : Theme.ink(configuration.isPressed ? 0.18 : hovering ? 0.12 : 0.08))
+                )
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(prominent ? .clear : tinted ? tint.opacity(0.25) : Theme.ink(0.10), lineWidth: 1))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .opacity(enabled ? 1 : 0.45)
+                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.1), value: hovering)
+                .onHover { hovering = $0 && enabled }
+                .contentShape(Rectangle())
+        }
     }
 }
 

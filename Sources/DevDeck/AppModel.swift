@@ -381,6 +381,10 @@ final class AppModel {
         tasks.append(Task { [weak self] in
             await self?.discoverProjects()
             await self?.scanCaches(onlyIfStale: true)
+            while !Task.isCancelled {
+                await self?.remindMergedWorktrees()
+                try? await Task.sleep(nanoseconds: 24 * 3600 * 1_000_000_000)
+            }
         })
     }
 
@@ -547,8 +551,11 @@ final class AppModel {
     var projectsList: [ProjectIdentity] {
         var seen = Set<String>()
         var list: [ProjectIdentity] = []
+        let parents = Dictionary(discoveredProjects.compactMap { p in p.parent.map { (p.root, $0) } }, uniquingKeysWith: { a, _ in a })
         for g in snapshot.groups where g.kind == .project {
-            if let root = g.projectRoot, seen.insert(root).inserted { list.append(ProjectIdentity(root: root, name: g.name)) }
+            if let root = g.projectRoot, seen.insert(root).inserted {
+                list.append(ProjectIdentity(root: root, name: g.name, parent: parents[root] ?? ProjectIdentity.named(root: root).parent))
+            }
         }
         for p in discoveredProjects where seen.insert(p.root).inserted { list.append(p) }
         return list
@@ -1392,5 +1399,26 @@ final class AppModel {
 
     func openInBrowser(port: UInt16) {
         if let url = URL(string: "http://localhost:\(port)") { NSWorkspace.shared.open(url) }
+    }
+}
+
+extension AppModel {
+    /// Once a day at most: when merged agent worktrees pile up, say how much they take and offer the checkup.
+    func remindMergedWorktrees(now: Date = Date()) async {
+        guard !headless, !demo else { return }
+        let key = "lastWorktreeReminder"
+        if let last = UserDefaults.standard.object(forKey: key) as? Date, now.timeIntervalSince(last) < 20 * 3600 { return }
+        let repos = await scanWorktreeRepos()
+        let attended = attendedWorktrees(in: repos)
+        let merged = repos.flatMap { $0.syncedWorktrees }.filter { !attended.contains($0.path) }
+        let bytes = merged.compactMap(\.sizeBytes).reduce(0, +)
+        guard CheckupRules.worthReminding(count: merged.count, bytes: bytes) else { return }
+        UserDefaults.standard.set(now, forKey: key)
+        presentAlert(.agents, title: L("Worktrees ya mezclados"),
+                     body: L("%d worktrees de agentes ya están en su rama principal y ocupan %@. Quitarlos no pierde nada.", merged.count, Fmt.bytes(bytes)),
+                     severity: .info, actionLabel: L("Revisar"), seconds: 20) { [weak self] in
+            self?.selectedSection = .checkup
+            Task { await self?.runCheckup() }
+        }
     }
 }

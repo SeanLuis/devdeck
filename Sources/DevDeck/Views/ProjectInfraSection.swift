@@ -102,9 +102,9 @@ struct ProjectInfraSection: View {
             Spacer()
             if model.startingProjects.contains(root) { ProgressView().controlSize(.small) }
             Button { model.reveal(ProjectManifest.path(root: root)) } label: { Image(systemName: "doc.text") }
-                .buttonStyle(.plain).foregroundStyle(Theme.secondaryText).help(L("Mostrar devdeck.json en Finder"))
+                .buttonStyle(.icon).help(L("Mostrar devdeck.json en Finder"))
             Button { model.loadManifest(root: root); Task { await model.refreshHealth(root: root) } } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(.plain).foregroundStyle(Theme.secondaryText).help(L("Volver a leer devdeck.json"))
+                .buttonStyle(.icon).help(L("Volver a leer devdeck.json"))
             if up > 0 {
                 KillButton(title: L("¿Bajar todo %@?", (root as NSString).lastPathComponent),
                            message: L("Se detienen sus servicios y se paran sus contenedores. Nada se borra: se puede volver a levantar."), label: L("Bajar todo")) {
@@ -114,6 +114,7 @@ struct ProjectInfraSection: View {
             if !plan.isEmpty {
                 Button { Task { await model.startProject(root: root); await model.refreshHealth(root: root) } } label: { Label(L("Levantar todo"), systemImage: "play.circle.fill") }
                     .buttonStyle(.borderedProminent).disabled(model.startingProjects.contains(root))
+                    .help(L("Arranca los contenedores y servicios de devdeck.json en orden, esperando a que cada uno responda"))
             }
         }
     }
@@ -134,11 +135,12 @@ struct ProjectInfraSection: View {
             Spacer(minLength: 8)
             if let port = service.port, health?.isUp == true {
                 Button { model.openInBrowser(port: port) } label: { Image(systemName: "safari") }
-                    .buttonStyle(.plain).foregroundStyle(Theme.secondaryText).help(L("Abrir %@", "http://localhost:\(port)"))
+                    .buttonStyle(.icon).help(L("Abrir %@", "http://localhost:\(port)"))
             }
             if health == .down {
                 Button { model.launch(manifest.recipe(for: service, root: root)) } label: { Label(L("Arrancar"), systemImage: "play.fill") }
                     .controlSize(.small)
+                    .help(L("Arranca solo este servicio con el comando de devdeck.json"))
             }
         }
     }

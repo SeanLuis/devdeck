@@ -485,7 +485,7 @@ enum CLI {
                 let recent = Date().addingTimeInterval(-14 * 86_400)
                 let repos = await GitWork.scan(folders: SessionLibrary.list().filter { $0.modified >= recent }.map(\.folder))
                 let rows = Reports.branches(repos)
-                print(json ? Reports.json(rows) : Reports.table(rows, columns: ["repository", "branch", "worktree", "uncommitted", "ahead", "behind", "size_gb"]))
+                print(json ? Reports.json(rows) : Reports.table(rows, columns: ["repository", "branch", "agent", "worktree", "uncommitted", "unmerged", "synced", "size_gb"]))
             case "sessions":
                 let all = SessionLibrary.list()
                 let query = CommandLine.arguments.dropFirst(2).first { !$0.hasPrefix("--") }

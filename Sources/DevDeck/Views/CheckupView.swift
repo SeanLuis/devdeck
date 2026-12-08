@@ -9,6 +9,7 @@ struct CheckupItem: Identifiable {
         case dockerImages
         case xcode(XcodeCheckupItem.Action)
         case leftover(AgentLeftover)
+        case worktree(GitWorktree, GitRepo)
         case swap(SwapReliefOption)
         case restartLeak(groupID: String)
         /// Shown so the user knows; there is nothing safe DevDeck can do about it from here.
@@ -35,7 +36,7 @@ enum CheckupStep: Int, CaseIterable {
     var title: String {
         switch self {
         case .caches: return L("Cachés y builds")
-        case .projects: return L("Proyectos sin actividad")
+        case .projects: return L("Proyectos y worktrees")
         case .docker: return "Docker"
         case .xcode: return "Xcode"
         case .memory: return L("Memoria y procesos")
@@ -78,6 +79,7 @@ extension CheckupGroup {
         case .docker: return "Docker"
         case .xcode: return "Xcode"
         case .abandoned: return L("Proyectos sin actividad")
+        case .worktrees: return L("Worktrees de agentes")
         case .leftovers: return L("Procesos que dejaron los agentes")
         case .swap: return L("Swap retenido")
         case .leaks: return L("Memoria que solo crece")
@@ -93,6 +95,7 @@ extension CheckupGroup {
         case .docker: return L("La caché de build se regenera sola; las imágenes sin usar se vuelven a descargar o construir. Los volúmenes no se tocan.")
         case .xcode: return L("Simuladores que Xcode ya no puede arrancar y cachés que vuelven solas se marcan. Runtimes sin simuladores, simuladores sin usar, símbolos de dispositivos y archives se listan sin marcar: cada uno es una descarga de varios GB o trabajo que no vuelve.")
         case .abandoned: return L("Sin commits ni cambios en más de 90 días. Sus builds y dependencias vuelven con un install cuando retomes el proyecto.")
+        case .worktrees: return L("Copias del proyecto que un agente creó para trabajar aparte. Se marcan las que ya están mezcladas en la rama principal: quitarlas no pierde nada. Las que tienen trabajo sin mezclar solo se listan.")
         case .leftovers: return L("Siguen abiertos aunque su agente ya terminó. Los que escuchan en un puerto no se marcan.")
         case .swap: return L("macOS solo devuelve esa memoria si la app o el servidor se cierra o se reinicia.")
         case .leaks: return L("Si es un servidor tuyo, reiniciarlo la devuelve.")
@@ -108,6 +111,7 @@ extension CheckupGroup {
         case .docker: return "cube.transparent"
         case .xcode: return "hammer"
         case .abandoned: return "folder.badge.questionmark"
+        case .worktrees: return "arrow.triangle.branch"
         case .leftovers: return "terminal"
         case .swap: return "memorychip"
         case .leaks: return "chart.line.uptrend.xyaxis"
@@ -121,6 +125,26 @@ extension AppModel {
 
     /// Roots of the projects that looked parked at the last checkup, with when they were last touched.
     private static var abandonedRoots: [String: Date] = [:]
+    /// Repositories with extra worktrees, as measured at the last checkup.
+    private static var worktreeRepos: [GitRepo] = []
+
+    /// Every repository DevDeck knows with worktrees under it, each worktree measured and compared with main.
+    func scanWorktreeRepos(progress: Bool = false) async -> [GitRepo] {
+        let roots = Array(Set(projectsList.compactMap(\.parent))).sorted()
+        var repos: [GitRepo] = []
+        for (index, root) in roots.enumerated() {
+            if progress { checkupProgress = L("Worktrees %@ de %@: %@", "\(index + 1)", "\(roots.count)", (root as NSString).lastPathComponent) }
+            let env = loginEnv
+            if let repo = await Task.detached(priority: .utility, operation: { await GitWork.repo(containing: root, env: env, measure: true) }).value,
+               repo.worktrees.count > 1 { repos.append(repo) }
+        }
+        return repos
+    }
+
+    /// Worktree folders where an agent session is open right now.
+    func attendedWorktrees(in repos: [GitRepo]) -> Set<String> {
+        Set(liveSessions.compactMap { GitWork.worktree(of: $0.cwd, in: repos)?.path })
+    }
 
     func checkupSelectedBytes(disk: Bool) -> UInt64 {
         checkupItems.filter { checkupSelection.contains($0.id) && $0.group.isDisk == disk }.reduce(0) { $0 + $1.bytes }
@@ -147,6 +171,7 @@ extension AppModel {
             if CheckupRules.isAbandoned(lastTouched: last, running: runningProjectRoots.contains(root)), let last { parked[root] = last }
         }
         Self.abandonedRoots = parked
+        Self.worktreeRepos = await scanWorktreeRepos(progress: true)
 
         checkupStep = 2
         checkupProgress = "Docker…"
@@ -187,6 +212,27 @@ extension AppModel {
                                      title: project.map { "\($0) · \(entry.relativePath)" } ?? L(entry.label),
                                      detail: L(entry.note), bytes: entry.sizeBytes, note: note,
                                      preselected: parkedSince == nil && CheckupRules.preselected(entry, inUse: !users.isEmpty), action: .cache(entry)))
+        }
+        if wanted(.worktrees) {
+            let attended = attendedWorktrees(in: Self.worktreeRepos)
+            for repo in Self.worktreeRepos {
+                let main = repo.main?.branch ?? "main"
+                for tree in repo.worktrees where !tree.isMain {
+                    let offer = CheckupRules.worktreeOffer(tree, attended: attended.contains(tree.path))
+                    let name = tree.branch ?? (tree.path as NSString).lastPathComponent
+                    let who = tree.owner.map { $0 == .person ? L("manual") : $0.rawValue } ?? "git"
+                    var note: String?
+                    if attended.contains(tree.path) { note = L("Hay un agente abierto en él") }
+                    else if tree.missing { note = L("Su carpeta ya no existe") }
+                    else if tree.changes > 0 { note = plural(tree.changes, "%d cambio sin confirmar", "%d cambios sin confirmar") }
+                    else if tree.unmergedCommits > 0 { note = plural(tree.unmergedCommits, "%d commit sin mezclar", "%d commits sin mezclar") }
+                    else { note = L("todo en %@", main) }
+                    items.append(CheckupItem(id: "worktree:" + tree.path, group: .worktrees, title: "\(repo.name) ⎇ \(name)",
+                                             detail: who + (tree.lastCommit.map { " · " + L("último commit %@", relative($0)) } ?? ""),
+                                             bytes: tree.sizeBytes ?? 0, note: note, preselected: offer.preselected,
+                                             action: offer.selectable ? .worktree(tree, repo) : .none))
+                }
+            }
         }
         if let docker, wanted(.docker) {
             if docker.buildCacheReclaimable > 0 {
@@ -260,6 +306,19 @@ extension AppModel {
             case .xcode(let action):
                 let ok = await performXcode(action)
                 if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
+            case .worktree(let tree, let repo):
+                // Measured at checkup time: re-read it, since an agent may have committed there since.
+                let fresh = await GitWork.repo(containing: repo.root, env: loginEnv, measure: false)
+                guard let now = fresh?.worktrees.first(where: { $0.path == tree.path }), now.isSynced || now.missing else {
+                    skipped.append(L("%@ (tiene trabajo nuevo)", item.title)); continue
+                }
+                let result = await GitWork.remove(now, from: repo, env: loginEnv)
+                if result.ok {
+                    disk += item.bytes; done.insert(item.id)
+                    if let branch = now.branch, GitWork.agentBranchPrefixes.contains(where: { branch.hasPrefix($0) }) {
+                        _ = await GitWork.deleteBranches([branch], in: repo, env: loginEnv)
+                    }
+                } else { failures.append(item.title) }
             case .leftover(let leftover):
                 leftovers.append(leftover); done.insert(item.id)
             case .swap(let option):
@@ -423,7 +482,7 @@ extension AppModel {
         case .toolCaches, .projectBuilds, .dependencies, .history:
             let entries = (globalCaches + allProjectCaches).filter { CheckupRules.group(of: $0) == group && $0.sizeBytes > 0 }
             return (entries.reduce(0) { $0 + $1.sizeBytes }, entries.count, checkupStep == 0 ? .measuring : .done)
-        case .abandoned:
+        case .abandoned, .worktrees:
             return (0, 0, checkupStep < 1 ? .pending : .measuring)
         case .docker:
             let items = checkupItems.filter { $0.group == .docker }

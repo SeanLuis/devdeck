@@ -68,13 +68,15 @@ struct StatCard: View {
                 ProgressView(value: min(max(fraction, 0), 1))
                     .tint(tint)
             }
+            Spacer(minLength: 0)
             Text(subtitle)
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
+        // Stretches to its row's height (the subtitle stays at the bottom); alone it keeps its own size.
+        .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .topLeading)
         .glass(cornerRadius: 12)
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(fraction.map { $0 > 0.75 ? 0.7 : 0 } ?? 0), lineWidth: 1.5))
     }
@@ -158,6 +160,8 @@ struct KillButton: View {
     let message: String
     var label: String = L("Cerrar")
     var compact = false
+    /// The icon in compact mode.
+    var symbol = "xmark.circle.fill"
     let action: () async -> Void
     @State private var confirming = false
     @State private var running = false
@@ -169,12 +173,13 @@ struct KillButton: View {
             if running {
                 ProgressView().controlSize(.small)
             } else if compact {
-                Image(systemName: "xmark.circle.fill")
+                Image(systemName: symbol)
             } else {
                 Label(label, systemImage: "xmark.circle")
             }
         }
-        .help(title)
+        // Hovering says what happens before anyone clicks: the action and its consequence.
+        .help(label + ". " + message)
         .disabled(running)
         .confirmationDialog(title, isPresented: $confirming) {
             Button(label, role: .destructive) {
