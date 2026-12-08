@@ -18,7 +18,8 @@ public struct ProjectIdentity: Hashable, Codable, Sendable, Identifiable {
 
     public static func named(root: String) -> ProjectIdentity {
         let url = URL(fileURLWithPath: root)
-        if let repo = Self.repoHoldingWorktree(root) {
+        // An agent's folder inside the repo, or a worktree anywhere else (next to the repo, in `~/.codex/worktrees`…).
+        if let repo = Self.repoHoldingWorktree(root) ?? GitWork.mainRepo(ofWorktree: root) {
             return ProjectIdentity(root: root, name: "\((repo as NSString).lastPathComponent) ⎇ \(url.lastPathComponent)", parent: repo)
         }
         return ProjectIdentity(root: root, name: url.lastPathComponent)

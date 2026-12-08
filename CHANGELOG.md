@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Agent worktrees: each one sits under its repository in Projects with the agent that made it and how it compares with main; merged ones can be removed with their branches, and their builds deleted without removing them. A reminder comes when merged ones pile up
+- Worktrees are found wherever the agents leave them: inside the repository, next to it (`../repo-feature`), and in the agents' own folders (`~/.codex/worktrees`, `~/.claude/worktrees`, `~/.gemini/worktrees`, `~/.cursor/worktrees`, Conductor). The checkup also looks in every repository an agent worked in, and lists worktree folders git no longer knows, unticked
+- A worktree on a `claude/`, `codex/` or `gemini/` branch is labeled with that agent even when it is outside the agent's folder
+- Checkup: "Review and clean…" first shows everything that will be deleted, by group, with what each group means and the total
+- Checkup: cleaning has its own view. A ring with what has been freed so far, the item being cleaned, each item's outcome (cleaned, left alone and why, failed) and a Stop button; at the end, what came back by group and what was left alone
+- Checkup: the Dock icon shows the progress while it measures or cleans, and what came back once it is done
+- Checkup: a cache a running program lives in (MCP servers started with `uvx` run from uv's cache) is no longer ticked, and cleaning skips it instead of waiting for it without end. Before, "Clean what is ticked" could stay on "1 of 36: uv" for ten minutes
+- Checkup: items and groups with nothing to get back are no longer shown, and a group still being measured shows "measuring…" instead of "Zero KB"
+- Agents' temporary folders (Claude Code, Codex, Gemini, Antigravity) under Caches, globally and per project, including the repository copies Codex leaves in `~/.codex/.tmp` (only `git-…` ones untouched for a day); Flutter builds, `.dart_tool` and CocoaPods are recognized as caches
+- The main sidebar folds to its icons (⌃⌘S), with RAM and CPU as small rings
+
 ## 0.1.14
 
 - Xcode section (sidebar, Development), shown only when Xcode is installed: simulators with their runtime, state, size and last use (boot, shut down, erase, delete, delete the unavailable ones), simulator runtimes with the ones no simulator is built on, DerivedData per project, iOS/watchOS/tvOS/visionOS DeviceSupport per device and version, Archives, DocumentationCache, CodingAssistant, previews and simulator caches and logs, each with its biggest entries, and Xcode's live processes grouped by what they do

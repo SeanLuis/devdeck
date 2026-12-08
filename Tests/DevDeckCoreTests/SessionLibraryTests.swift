@@ -172,6 +172,46 @@ struct GitWorkTests {
         #expect(GitWork.agentBranches("claude/a\nfeature/b\ncodex/c\n", checkedOut: ["codex/c"]) == ["claude/a"])
     }
 
+    @Test func findsWorktreesNextToTheRepoAndInTheAgentsOwnFolders() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("devdeck-wtx-" + UUID().uuidString)
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: root + "/home", withIntermediateDirectories: true)
+        defer { try? fm.removeItem(atPath: root) }
+        let real = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        let repoPath = root + "/shop", home = root + "/home"
+        let env = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "PATH": "/usr/bin:/bin", "HOME": root]
+        func git(_ args: String...) async -> Bool { await Shell.run(GitWork.git, args, env: env, timeout: 30).ok }
+        #expect(await git("init", "-q", "-b", "main", repoPath))
+        try "one".write(toFile: repoPath + "/a.txt", atomically: true, encoding: .utf8)
+        #expect(await git("-C", repoPath, "add", "."))
+        #expect(await git("-C", repoPath, "commit", "-q", "-m", "first"))
+        // Next to the repo, as `git worktree add ../shop-feature` leaves it, and where Codex puts its own.
+        #expect(await git("-C", repoPath, "worktree", "add", "-q", "-b", "feature", root + "/shop-feature"))
+        #expect(await git("-C", repoPath, "worktree", "add", "-q", "--detach", home + "/.codex/worktrees/1234/shop"))
+        // A folder whose record git no longer has: the worktree was pruned, the folder stayed.
+        try fm.createDirectory(atPath: home + "/.codex/worktrees/9999/gone", withIntermediateDirectories: true)
+        try "gitdir: \(repoPath)/.git/worktrees/gone\n".write(toFile: home + "/.codex/worktrees/9999/gone/.git", atomically: true, encoding: .utf8)
+
+        #expect(GitWork.mainRepo(ofWorktree: root + "/shop-feature").map(real) == real(repoPath))
+        #expect(GitWork.mainRepo(ofWorktree: repoPath) == nil)
+        try fm.createDirectory(atPath: root + "/shop-feature/packages/api", withIntermediateDirectories: true)
+        #expect(GitWork.repoRoot(of: root + "/shop-feature/packages/api").map(real) == real(repoPath))
+        #expect(ProjectIdentity.named(root: root + "/shop-feature").parent.map(real) == real(repoPath))
+
+        let found = GitWork.homeWorktrees(home: home)
+        #expect(found.count == 2)
+        let codex = try #require(found.first { $0.path.hasSuffix("/1234/shop") })
+        #expect(!codex.orphan && codex.owner == .codex && codex.repo.map(real) == real(repoPath))
+        #expect(found.first { $0.path.hasSuffix("/9999/gone") }?.orphan == true)
+
+        var named = GitWorktree(path: "/code/shop-login")
+        named.branch = "claude/login"
+        #expect(named.owner == .claude)
+        named.branch = "login"
+        #expect(named.owner == nil)
+    }
+
     @Test func theCheckupOnlyOffersWorktreesThatLoseNothing() {
         var tree = GitWorktree(path: "/code/shop/.claude/worktrees/x")
         #expect(CheckupRules.worktreeOffer(tree, attended: false) == (true, true))

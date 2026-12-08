@@ -10,6 +10,8 @@ struct CheckupItem: Identifiable {
         case xcode(XcodeCheckupItem.Action)
         case leftover(AgentLeftover)
         case worktree(GitWorktree, GitRepo)
+        /// A worktree folder git no longer knows: only the folder is left to delete.
+        case removeFolder(String)
         case swap(SwapReliefOption)
         case restartLeak(groupID: String)
         /// Shown so the user knows; there is nothing safe DevDeck can do about it from here.
@@ -27,6 +29,48 @@ struct CheckupItem: Identifiable {
     let action: Action
 
     var selectable: Bool { if case .none = action { return false } else { return true } }
+}
+
+/// "Clean what is ticked" as it goes: every chosen item with what happened to it, and what came back so far.
+struct CheckupCleaning {
+    enum Status: Equatable {
+        case pending, running
+        case done(UInt64)
+        case skipped(String)
+        case failed(String)
+    }
+
+    struct Row: Identifiable {
+        let id: String
+        let group: CheckupGroup
+        let title: String
+        let bytes: UInt64
+        var status: Status = .pending
+    }
+
+    var rows: [Row]
+    var freedDisk: UInt64 = 0
+    var freedMemory: UInt64 = 0
+    var stopRequested = false
+    var finished = false
+    let started = Date()
+    var ended: Date?
+
+    init(items: [CheckupItem]) {
+        rows = items.map { Row(id: $0.id, group: $0.group, title: $0.title, bytes: $0.bytes) }
+    }
+
+    var total: UInt64 { rows.reduce(0) { $0 + $1.bytes } }
+    var current: Row? { rows.first { $0.status == .running } }
+    var doneCount: Int { rows.filter { if case .done = $0.status { return true } else { return false } }.count }
+    var skipped: [Row] { rows.filter { if case .skipped = $0.status { return true } else { return false } } }
+    var failed: [Row] { rows.filter { if case .failed = $0.status { return true } else { return false } } }
+    /// How far it went, by size, so a 20 GB item weighs more than a 2 MB one; by count when nothing has a size.
+    var fraction: Double {
+        let processed = rows.filter { $0.status != .pending && $0.status != .running }
+        guard total > 0 else { return rows.isEmpty ? 1 : Double(processed.count) / Double(rows.count) }
+        return min(1, Double(processed.reduce(0) { $0 + $1.bytes }) / Double(total))
+    }
 }
 
 /// The checkup's steps, in order, for the progress shown while it runs.
@@ -86,6 +130,14 @@ extension CheckupGroup {
         }
     }
 
+    /// Whether what it deletes comes back on its own; the rest is said in the warning colour before cleaning.
+    var recoverable: Bool {
+        switch self {
+        case .dependencies, .history, .abandoned: return false
+        default: return true
+        }
+    }
+
     var explanation: String {
         switch self {
         case .toolCaches: return L("npm, pnpm, Homebrew, Xcode… Se descargan o se generan solos cuando hacen falta.")
@@ -121,23 +173,49 @@ extension CheckupGroup {
 
 @MainActor
 extension AppModel {
+    /// Measuring (not cleaning).
     var checkupRunning: Bool { checkupProgress != nil }
+    /// Cleaning what was ticked, not finished yet.
+    var checkupCleaningActive: Bool { checkupCleaning.map { !$0.finished } ?? false }
+    var checkupBusy: Bool { checkupRunning || checkupCleaningActive }
 
     /// Roots of the projects that looked parked at the last checkup, with when they were last touched.
     private static var abandonedRoots: [String: Date] = [:]
     /// Repositories with extra worktrees, as measured at the last checkup.
     private static var worktreeRepos: [GitRepo] = []
+    /// Worktree folders left in an agent's folder that git no longer has on record, with their size.
+    private static var orphanWorktrees: [(GitWork.HomeWorktree, UInt64)] = []
 
-    /// Every repository DevDeck knows with worktrees under it, each worktree measured and compared with main.
+    /// Every repository with extra worktrees, wherever they are, each worktree measured and compared with main.
+    /// Repositories come from the project list, from the folders the agents worked in (their sessions), and from the
+    /// agents' own worktree folders (`~/.codex/worktrees`…), so a worktree next to its repo or in an agent's folder counts too.
     func scanWorktreeRepos(progress: Bool = false) async -> [GitRepo] {
-        let roots = Array(Set(projectsList.compactMap(\.parent))).sorted()
+        if sessionLibrary.isEmpty, !demo { await loadSessions() }
+        let since = Date().addingTimeInterval(-120 * 86_400)
+        let projectRoots = projectsList.map { $0.parent ?? $0.root }
+        let sessionFolders = sessionLibrary.filter { $0.modified >= since }.map(\.folder)
+        let found = await Task.detached(priority: .utility) { () -> ([String], [GitWork.HomeWorktree]) in
+            let home = GitWork.homeWorktrees()
+            var candidates = Set(projectRoots)
+            for folder in sessionFolders { if let root = GitWork.repoRoot(of: folder) { candidates.insert(root) } }
+            for tree in home { if let repo = tree.repo, !tree.orphan { candidates.insert(repo) } }
+            // Only repositories git has extra worktrees on record for: one directory listing each, no git process.
+            let roots = candidates.filter { root in
+                !(((try? FileManager.default.contentsOfDirectory(atPath: root + "/.git/worktrees")) ?? []).isEmpty)
+            }
+            return (roots.sorted(), home.filter(\.orphan))
+        }.value
+        let roots = found.0
         var repos: [GitRepo] = []
         for (index, root) in roots.enumerated() {
             if progress { checkupProgress = L("Worktrees %@ de %@: %@", "\(index + 1)", "\(roots.count)", (root as NSString).lastPathComponent) }
             let env = loginEnv
             if let repo = await Task.detached(priority: .utility, operation: { await GitWork.repo(containing: root, env: env, measure: true) }).value,
-               repo.worktrees.count > 1 { repos.append(repo) }
+               repo.worktrees.count > 1, !repos.contains(where: { $0.root == repo.root }) { repos.append(repo) }
         }
+        var orphans: [(GitWork.HomeWorktree, UInt64)] = []
+        for tree in found.1 { orphans.append((tree, await CacheScanner.size(of: tree.path))) }
+        Self.orphanWorktrees = orphans
         return repos
     }
 
@@ -152,8 +230,10 @@ extension AppModel {
 
     /// Measures everything the checkup looks at, then lists it with the safe things ticked. Nothing is changed.
     func runCheckup() async {
-        guard !checkupRunning else { return }
+        guard !checkupBusy else { return }
         checkupResult = nil
+        checkupCleaning = nil
+        DockProgress.track(self)
         checkupItems = []
         checkupSelection = []
         checkupStep = 0
@@ -203,15 +283,17 @@ extension AppModel {
             let group: CheckupGroup = parkedSince != nil ? .abandoned : CheckupRules.group(of: entry)
             guard wanted(group) else { continue }
             let users = services(using: entry)
+            let runningFrom = processesRunning(from: entry)
             var note: String?
             if let first = users.first { note = L("Lo usa %@", first.1.label) }
+            else if let runningFrom { note = L("Lo usan %@", runningFrom) }
             else if let parkedSince { note = L("sin tocar desde hace %@", Fmt.duration(since: parkedSince)) }
             else if !entry.safe { note = entry.regenerate.isEmpty || entry.regenerate == "—" ? nil : L("Para recuperarlo: %@", L(entry.regenerate)) }
             let project = entry.projectRoot.map { ($0 as NSString).lastPathComponent }
             items.append(CheckupItem(id: "cache:" + entry.path, group: group,
                                      title: project.map { "\($0) · \(entry.relativePath)" } ?? L(entry.label),
                                      detail: L(entry.note), bytes: entry.sizeBytes, note: note,
-                                     preselected: parkedSince == nil && CheckupRules.preselected(entry, inUse: !users.isEmpty), action: .cache(entry)))
+                                     preselected: parkedSince == nil && CheckupRules.preselected(entry, inUse: !users.isEmpty || runningFrom != nil), action: .cache(entry)))
         }
         if wanted(.worktrees) {
             let attended = attendedWorktrees(in: Self.worktreeRepos)
@@ -232,6 +314,14 @@ extension AppModel {
                                              bytes: tree.sizeBytes ?? 0, note: note, preselected: offer.preselected,
                                              action: offer.selectable ? .worktree(tree, repo) : .none))
                 }
+            }
+        }
+        if wanted(.worktrees) {
+            for (tree, bytes) in Self.orphanWorktrees {
+                let who = tree.owner?.rawValue ?? L("agente")
+                items.append(CheckupItem(id: "orphan:" + tree.path, group: .worktrees, title: "\((tree.path as NSString).lastPathComponent) · \(Fmt.tilde(tree.path))",
+                                         detail: L("Worktree de %@ que git ya no conoce", who), bytes: bytes,
+                                         note: L("Revisa que no tenga trabajo sin guardar"), preselected: false, action: .removeFolder(tree.path)))
             }
         }
         if let docker, wanted(.docker) {
@@ -273,85 +363,109 @@ extension AppModel {
                                      bytes: UInt64(leak.toMB) << 20, note: restartable ? L("Se reinicia") : L("Ciérralo tú cuando puedas"),
                                      preselected: false, action: restartable ? .restartLeak(groupID: leak.id) : .none))
         }
-        return items
+        // Nothing to get back, nothing to show.
+        return items.filter { $0.bytes > 0 }
     }
 
-    /// Does what is ticked, one by one, and says how much came back.
+    /// Asks the cleaning in progress to stop after the item it is on.
+    func stopCheckupCleaning() { checkupCleaning?.stopRequested = true }
+
+    /// Does what is ticked, one by one, showing each item's outcome as it goes, and says how much came back.
     func applyCheckup() async {
         let chosen = checkupItems.filter { checkupSelection.contains($0.id) && $0.selectable }
-        guard !chosen.isEmpty, !checkupRunning else { return }
-        var disk: UInt64 = 0
-        var failures: [String] = []
-        var skipped: [String] = []
-        var leftovers: [AgentLeftover] = []
-        var swaps: [SwapReliefOption] = []
-        var done: Set<String> = []
-        for (index, item) in chosen.enumerated() {
-            checkupProgress = L("%@ de %@: %@", "\(index + 1)", "\(chosen.count)", item.title)
+            .sorted { ($0.group.isDisk ? 0 : 1, $1.bytes) < ($1.group.isDisk ? 0 : 1, $0.bytes) }
+        guard !chosen.isEmpty, !checkupBusy else { return }
+        checkupResult = nil
+        checkupCleaning = CheckupCleaning(items: chosen)
+        DockProgress.track(self)
+        var leftovers: [(AgentLeftover, String)] = []
+        var swaps: [(SwapReliefOption, String)] = []
+        var refreshXcodeAfter = false
+
+        func mark(_ id: String, _ status: CheckupCleaning.Status) {
+            guard let index = checkupCleaning?.rows.firstIndex(where: { $0.id == id }) else { return }
+            checkupCleaning?.rows[index].status = status
+            if case .done(let bytes) = status, let row = checkupCleaning?.rows[index] {
+                if row.group.isDisk { checkupCleaning?.freedDisk += bytes } else { checkupCleaning?.freedMemory += bytes }
+            }
+        }
+
+        for item in chosen {
+            if checkupCleaning?.stopRequested == true { mark(item.id, .skipped(L("detenido"))); continue }
+            mark(item.id, .running)
             switch item.action {
             case .cache(let entry):
                 // Measured at checkup time; a server may have started on it since.
-                if let user = services(using: entry).first {
-                    skipped.append(L("%@ (lo usa %@ ahora)", item.title, user.1.label)); continue
-                }
+                if let user = services(using: entry).first { mark(item.id, .skipped(L("lo usa %@ ahora", user.1.label))); continue }
+                if case .command = entry.method, let users = processesRunning(from: entry) { mark(item.id, .skipped(L("lo usan %@", users))); continue }
                 let freed = await clean(entry, report: false)
-                disk += freed
-                if freed > 0 || !FileManager.default.fileExists(atPath: entry.path) { done.insert(item.id) } else { failures.append(item.title) }
+                if freed > 0 || !FileManager.default.fileExists(atPath: entry.path) { mark(item.id, .done(freed > 0 ? freed : item.bytes)) }
+                else if case .deleteStale = entry.method { mark(item.id, .skipped(L("nada lo bastante antiguo"))) }
+                else if case .deleteFilesOlderThan = entry.method { mark(item.id, .skipped(L("nada lo bastante antiguo"))) }
+                else { mark(item.id, .failed(L("no se pudo borrar"))) }
             case .dockerBuildCache, .dockerImages:
-                guard let path = dockerPath else { failures.append(item.title); continue }
+                guard let path = dockerPath else { mark(item.id, .failed(L("Docker no está abierto"))); continue }
                 let ok: Bool
                 if case .dockerBuildCache = item.action { ok = await DockerDisk.pruneBuildCache(docker: path, env: loginEnv) }
                 else { ok = await DockerDisk.pruneUnusedImages(docker: path, env: loginEnv) }
-                if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
+                mark(item.id, ok ? .done(item.bytes) : .failed(L("Docker no respondió")))
             case .xcode(let action):
-                let ok = await performXcode(action)
-                if ok { disk += item.bytes; done.insert(item.id) } else { failures.append(item.title) }
+                refreshXcodeAfter = true
+                mark(item.id, await performXcode(action) ? .done(item.bytes) : .failed(L("Xcode no lo permitió")))
             case .worktree(let tree, let repo):
                 // Measured at checkup time: re-read it, since an agent may have committed there since.
                 let fresh = await GitWork.repo(containing: repo.root, env: loginEnv, measure: false)
                 guard let now = fresh?.worktrees.first(where: { $0.path == tree.path }), now.isSynced || now.missing else {
-                    skipped.append(L("%@ (tiene trabajo nuevo)", item.title)); continue
+                    mark(item.id, .skipped(L("tiene trabajo nuevo"))); continue
                 }
                 let result = await GitWork.remove(now, from: repo, env: loginEnv)
                 if result.ok {
-                    disk += item.bytes; done.insert(item.id)
+                    mark(item.id, .done(item.bytes))
                     if let branch = now.branch, GitWork.agentBranchPrefixes.contains(where: { branch.hasPrefix($0) }) {
                         _ = await GitWork.deleteBranches([branch], in: repo, env: loginEnv)
                     }
-                } else { failures.append(item.title) }
+                } else {
+                    mark(item.id, .failed(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map(String.init) ?? L("git lo rechazó")))
+                }
+            case .removeFolder(let path):
+                mark(item.id, await XcodeProbe.remove(path) ? .done(item.bytes) : .failed(L("no se pudo borrar")))
             case .leftover(let leftover):
-                leftovers.append(leftover); done.insert(item.id)
+                leftovers.append((leftover, item.id))
             case .swap(let option):
-                swaps.append(option); done.insert(item.id)
+                swaps.append((option, item.id))
             case .restartLeak(let id):
                 if let group = snapshot.group(id) { for service in group.services { await restart(service: service, in: group) } }
-                done.insert(item.id)
+                mark(item.id, .done(item.bytes))
             case .none:
-                break
+                mark(item.id, .skipped(L("solo informativo")))
             }
         }
-        let memory = chosen.filter { done.contains($0.id) && !$0.group.isDisk }.reduce(UInt64(0)) { $0 + $1.bytes }
         if !leftovers.isEmpty {
-            checkupProgress = L("Cerrando procesos de agentes…")
-            await close(leftovers: leftovers)
+            await close(leftovers: leftovers.map(\.0))
+            for (_, id) in leftovers { mark(id, .done(chosen.first { $0.id == id }?.bytes ?? 0)) }
         }
         if !swaps.isEmpty {
-            checkupProgress = L("Liberando swap…")
-            await applySwapRelief(swaps)
+            await applySwapRelief(swaps.map(\.0))
+            for (_, id) in swaps { mark(id, .done(chosen.first { $0.id == id }?.bytes ?? 0)) }
         }
-        if chosen.contains(where: { if case .xcode = $0.action { return true } else { return false } }) { await refreshXcode() }
-        var parts: [String] = []
-        if disk > 0 { parts.append(L("%@ de disco", Fmt.bytes(disk))) }
-        if memory > 0 { parts.append(L("unos %@ de memoria", Fmt.bytes(memory))) }
-        var message = parts.isEmpty ? L("Hecho.") : L("Recuperado: %@.", parts.joined(separator: L(" y ")))
-        if !skipped.isEmpty { message += " " + L("Sin tocar: %@.", skipped.joined(separator: ", ")) }
-        if !failures.isEmpty { message += " " + L("No se pudo con: %@.", failures.joined(separator: ", ")) }
-        checkupResult = message
+        if refreshXcodeAfter { await refreshXcode() }
+
+        let done = Set(checkupCleaning?.rows.compactMap { row -> String? in if case .done = row.status { return row.id } else { return nil } } ?? [])
+        checkupCleaning?.finished = true
+        checkupCleaning?.ended = Date()
         checkupItems.removeAll { done.contains($0.id) }
         checkupSelection.subtract(done)
-        checkupProgress = nil
+
+        let cleaning = checkupCleaning
+        var parts: [String] = []
+        if let disk = cleaning?.freedDisk, disk > 0 { parts.append(L("%@ de disco", Fmt.bytes(disk))) }
+        if let memory = cleaning?.freedMemory, memory > 0 { parts.append(L("unos %@ de memoria", Fmt.bytes(memory))) }
+        var message = parts.isEmpty ? L("Hecho.") : L("Recuperado: %@.", parts.joined(separator: L(" y ")))
+        let untouched = (cleaning?.skipped.count ?? 0) + (cleaning?.failed.count ?? 0)
+        if untouched > 0 { message += " " + plural(untouched, "%d elemento quedó sin tocar.", "%d elementos quedaron sin tocar.") }
+        DockProgress.finish(badge: (cleaning?.freedDisk ?? 0) > 0 ? Fmt.bytes(cleaning?.freedDisk ?? 0) : nil)
         show(message)
-        pushAlert(AlertEvent(title: L("Revisión"), message: message, severity: failures.isEmpty && skipped.isEmpty ? .info : .warning))
+        pushAlert(AlertEvent(title: L("Revisión"), message: message, severity: untouched == 0 ? .info : .warning))
     }
 }
 
@@ -365,19 +479,24 @@ struct CheckupView: View {
             VStack(alignment: .leading, spacing: 18) {
                 HeroHeader(section: .checkup, title: L("Revisión"), subtitle: L("Lo que puedes recuperar de disco y memoria, revisado de una vez"))
                 CheckupCallout()
-                if model.checkupDate != nil || model.checkupRunning {
-                    CheckupGroupGrid()
+                if let cleaning = model.checkupCleaning {
+                    if cleaning.finished { CheckupSummaryPanel(cleaning: cleaning) }
+                    else { CheckupCleaningPanel(cleaning: cleaning) }
                 }
-                if model.checkupDate != nil {
-                    results
+                if !model.checkupCleaningActive {
+                    if model.checkupRunning || (model.checkupDate != nil && model.checkupCleaning == nil) {
+                        CheckupGroupGrid()
+                    }
+                    if model.checkupDate != nil && !model.checkupRunning {
+                        results
+                    }
                 }
             }
             .padding(24)
+            .animation(.easeOut(duration: 0.25), value: model.checkupCleaningActive)
         }
-        .confirmationDialog(confirmTitle, isPresented: $confirming) {
-            Button(L("Limpiar")) { Task { await model.applyCheckup() } }
-        } message: {
-            Text(L("Se hace lo marcado, uno por uno. Lo que se borra de disco no va a la papelera."))
+        .sheet(isPresented: $confirming) {
+            CheckupConfirmSheet { confirming = false; Task { await model.applyCheckup() } } cancel: { confirming = false }
         }
     }
 
@@ -385,21 +504,16 @@ struct CheckupView: View {
     private var results: some View {
         let disk = model.checkupSelectedBytes(disk: true)
         let memory = model.checkupSelectedBytes(disk: false)
-        if let result = model.checkupResult {
-            Label(result, systemImage: "checkmark.circle.fill")
-                .font(.system(size: 13)).foregroundStyle(Theme.success)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glass(cornerRadius: 10)
-        }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 12)], spacing: 12) {
             StatCard(title: L("Disco que recuperas"), value: Fmt.bytes(disk), subtitle: L("con lo marcado"), symbol: "internaldrive", tint: Theme.success)
-            StatCard(title: L("Memoria que recuperas"), value: Fmt.bytes(memory), subtitle: L("aproximado"), symbol: "memorychip")
+            if memory > 0 {
+                StatCard(title: L("Memoria que recuperas"), value: Fmt.bytes(memory), subtitle: L("aproximado"), symbol: "memorychip")
+            }
             StatCard(title: L("Disco libre"), value: Fmt.bytes(model.system.diskFree),
                      subtitle: model.checkupDate.map { L("revisado %@", relative($0)) } ?? "", symbol: "externaldrive")
         }
         let groups = CheckupGroup.allCases.filter { group in model.checkupItems.contains { $0.group == group } }
-        if groups.isEmpty && !model.checkupRunning {
+        if groups.isEmpty {
             EmptyHint(title: L("Todo en orden"), symbol: "checkmark.seal", message: L("No hay nada que valga la pena recuperar ahora mismo."))
         }
         ForEach(groups, id: \.self) { group in
@@ -413,19 +527,225 @@ struct CheckupView: View {
             HStack(spacing: 12) {
                 Spacer()
                 Text(L("%@ elementos marcados", "\(model.checkupSelection.count)")).font(.system(size: 12)).foregroundStyle(Theme.secondaryText)
-                Button(L("Limpiar lo marcado")) { confirming = true }
+                Button(L("Revisar y limpiar…")) { confirming = true }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(model.checkupSelection.isEmpty || model.checkupRunning)
+                    .disabled(model.checkupSelection.isEmpty || model.checkupBusy)
+            }
+        }
+    }
+}
+
+/// Before anything is deleted: every ticked item, by group, with what it means, and the total.
+struct CheckupConfirmSheet: View {
+    @Environment(AppModel.self) private var model
+    let confirm: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        let chosen = model.checkupItems.filter { model.checkupSelection.contains($0.id) && $0.selectable }
+        let groups = CheckupGroup.allCases.filter { g in chosen.contains { $0.group == g } }
+        let disk = chosen.filter(\.group.isDisk).reduce(UInt64(0)) { $0 + $1.bytes }
+        let memory = chosen.filter { !$0.group.isDisk }.reduce(UInt64(0)) { $0 + $1.bytes }
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("Esto es lo que se va a limpiar")).font(.system(size: 17, weight: .semibold))
+                Text(memory > 0 ? L("%@ de disco y unos %@ de memoria, en %@ elementos.", Fmt.bytes(disk), Fmt.bytes(memory), "\(chosen.count)")
+                                : L("%@ de disco, en %@ elementos.", Fmt.bytes(disk), "\(chosen.count)"))
+                    .font(.callout).foregroundStyle(Theme.secondaryText)
+            }
+            .padding(20)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(groups, id: \.self) { group in
+                        let items = chosen.filter { $0.group == group }.sorted { $0.bytes > $1.bytes }
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Image(systemName: group.symbol).font(.system(size: 12)).foregroundStyle(Theme.secondaryText).frame(width: 16)
+                                Text(group.title).font(.system(size: 13, weight: .semibold))
+                                Spacer()
+                                Text(Fmt.bytes(items.reduce(0) { $0 + $1.bytes })).font(.system(size: 12, weight: .medium).monospacedDigit())
+                            }
+                            Text(group.explanation).font(.system(size: 11))
+                                .foregroundStyle(group.recoverable ? Theme.secondaryText : Theme.warning)
+                                .fixedSize(horizontal: false, vertical: true).padding(.leading, 24)
+                            VStack(spacing: 0) {
+                                ForEach(items) { item in
+                                    HStack(spacing: 8) {
+                                        Text(item.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 8)
+                                        if let note = item.note {
+                                            Text(note).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).lineLimit(1)
+                                        }
+                                        Text(Fmt.bytes(item.bytes)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                                            .frame(width: 70, alignment: .trailing)
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+                            .padding(.leading, 24)
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .frame(maxHeight: 420)
+            Divider()
+            HStack(spacing: 10) {
+                Label(L("Lo que se borra no va a la papelera."), systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
+                Spacer()
+                Button(L("Cancelar"), action: cancel).keyboardShortcut(.cancelAction)
+                Button(L("Limpiar %@", Fmt.bytes(disk + memory)), action: confirm)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
+        }
+        .frame(width: 560)
+    }
+}
+
+/// While cleaning: every item in order, the one being done, and what each one gave back.
+struct CheckupCleaningPanel: View {
+    @Environment(AppModel.self) private var model
+    let cleaning: CheckupCleaning
+
+    var body: some View {
+        Panel {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Limpiando %@ de %@", "\(min(cleaning.rows.count, cleaning.rows.filter { $0.status != .pending }.count))", "\(cleaning.rows.count)"))
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(cleaning.stopRequested ? L("Se detiene al terminar el elemento en curso…") : L("Cada elemento se comprueba otra vez justo antes de borrarlo."))
+                            .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer()
+                }
+                ProgressView(value: cleaning.fraction).progressViewStyle(.linear).tint(Theme.success)
+                    .animation(.easeOut(duration: 0.4), value: cleaning.fraction)
+                VStack(spacing: 0) {
+                    ForEach(cleaning.rows) { row in
+                        CheckupCleaningRow(row: row)
+                        if row.id != cleaning.rows.last?.id { Divider().padding(.leading, 30) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct CheckupCleaningRow: View {
+    let row: CheckupCleaning.Row
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                switch row.status {
+                case .pending: Image(systemName: "circle").foregroundStyle(Theme.tertiaryText)
+                case .running: ProgressView().controlSize(.small)
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
+                case .skipped: Image(systemName: "minus.circle.fill").foregroundStyle(Theme.warning)
+                case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.danger)
+                }
+            }
+            .font(.system(size: 13)).frame(width: 20, height: 20)
+            Image(systemName: row.group.symbol).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).frame(width: 14)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.title).font(.system(size: 12, weight: row.status == .running ? .semibold : .regular))
+                    .foregroundStyle(row.status == .pending ? Theme.secondaryText : .primary).lineLimit(1).truncationMode(.middle)
+                if let reason {
+                    Text(reason).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(figure).font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(isDone ? Theme.success : Theme.tertiaryText)
+                .contentTransition(.numericText())
+        }
+        .padding(.vertical, 6)
+        .animation(.easeOut(duration: 0.2), value: row.status)
+    }
+
+    private var isDone: Bool { if case .done = row.status { return true } else { return false } }
+
+    private var reason: String? {
+        switch row.status {
+        case .running: return L("borrando…")
+        case .skipped(let why): return L("Sin tocar: %@", why)
+        case .failed(let why): return why
+        default: return nil
+        }
+    }
+
+    private var figure: String {
+        if case .done(let bytes) = row.status { return "−" + Fmt.bytes(bytes) }
+        return Fmt.bytes(row.bytes)
+    }
+}
+
+/// Once cleaning is over: what came back, by group, and what was left alone and why.
+struct CheckupSummaryPanel: View {
+    @Environment(AppModel.self) private var model
+    let cleaning: CheckupCleaning
+    @State private var showAll = false
+
+    var body: some View {
+        let untouched = cleaning.skipped + cleaning.failed
+        let groups = CheckupGroup.allCases.compactMap { group -> (CheckupGroup, UInt64)? in
+            let bytes = cleaning.rows.filter { $0.group == group }.reduce(UInt64(0)) { sum, row in
+                if case .done(let b) = row.status { return sum + b } else { return sum }
+            }
+            return bytes > 0 ? (group, bytes) : nil
+        }
+        Panel {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: untouched.isEmpty ? "checkmark.seal.fill" : "checkmark.seal")
+                        .font(.system(size: 30)).foregroundStyle(untouched.isEmpty ? Theme.success : Theme.warning)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(cleaning.freedDisk > 0 ? L("Recuperaste %@", Fmt.bytes(cleaning.freedDisk)) : L("Limpieza terminada"))
+                            .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        Text(summaryLine).font(.callout).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer()
+                    Button(L("Listo")) { model.checkupCleaning = nil }
+                }
+                if !groups.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 10)], spacing: 10) {
+                        ForEach(groups, id: \.0) { group, bytes in
+                            HStack(spacing: 8) {
+                                Image(systemName: group.symbol).font(.system(size: 12)).foregroundStyle(Theme.secondaryText).frame(width: 16)
+                                Text(group.title).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 4)
+                                Text(Fmt.bytes(bytes)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(Theme.success)
+                                    .fixedSize().layoutPriority(1)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.secondaryText.opacity(0.08)))
+                        }
+                    }
+                }
+                if !untouched.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(plural(untouched.count, "%d elemento quedó sin tocar", "%d elementos quedaron sin tocar"))
+                            .font(.system(size: 12, weight: .semibold)).padding(.bottom, 4)
+                        ForEach(showAll ? untouched : Array(untouched.prefix(5))) { row in CheckupCleaningRow(row: row) }
+                        if untouched.count > 5 {
+                            ShowMoreButton(expanded: $showAll, hidden: untouched.count - 5)
+                        }
+                    }
+                }
             }
         }
     }
 
-    private var confirmTitle: String {
-        var parts: [String] = []
-        let disk = model.checkupSelectedBytes(disk: true), memory = model.checkupSelectedBytes(disk: false)
-        if disk > 0 { parts.append(L("%@ de disco", Fmt.bytes(disk))) }
-        if memory > 0 { parts.append(L("unos %@ de memoria", Fmt.bytes(memory))) }
-        return parts.isEmpty ? L("¿Limpiar lo marcado?") : L("¿Recuperar %@?", parts.joined(separator: L(" y ")))
+    private var summaryLine: String {
+        var parts = [plural(cleaning.doneCount, "%d elemento limpio", "%d elementos limpios")]
+        if cleaning.freedMemory > 0 { parts.append(L("unos %@ de memoria", Fmt.bytes(cleaning.freedMemory))) }
+        if let ended = cleaning.ended { parts.append(L("en %@", Fmt.duration(since: cleaning.started, now: ended))) }
+        parts.append(L("disco libre: %@", Fmt.bytes(model.system.diskFree)))
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -435,8 +755,15 @@ private struct CheckupGroupGrid: View {
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], spacing: 12) {
-            ForEach(CheckupGroup.allCases.filter { $0 != .xcode || model.xcodeAvailable }, id: \.self) { group in
+            // Once measured, a group with nothing in it is not worth a card.
+            let shown = CheckupGroup.allCases.filter { group in
+                guard group != .xcode || model.xcodeAvailable else { return false }
                 let live = model.liveCheckup(group)
+                return live.state != .done || live.bytes > 0
+            }
+            ForEach(shown, id: \.self) { group in
+                let live = model.liveCheckup(group)
+                let measured = live.state == .done || live.bytes > 0
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: group.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondaryText).frame(width: 18)
@@ -449,13 +776,13 @@ private struct CheckupGroupGrid: View {
                         }
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(live.state == .pending ? "—" : Fmt.bytes(live.bytes))
+                        Text(measured ? Fmt.bytes(live.bytes) : "—")
                             .font(.system(size: 22, weight: .semibold).monospacedDigit()).contentTransition(.numericText())
                         if live.count > 0 {
                             Text(L("%@ elementos", "\(live.count)")).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
                         }
                     }
-                    Text(live.state == .done && live.count == 0 ? L("Nada que recuperar") : group.isDisk ? L("disco") : L("memoria"))
+                    Text(live.state == .pending ? L("en espera") : live.state == .measuring ? L("midiendo…") : group.isDisk ? L("disco") : L("memoria"))
                         .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).lineLimit(1)
                 }
                 .padding(14)

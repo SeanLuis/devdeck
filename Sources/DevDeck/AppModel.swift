@@ -157,6 +157,8 @@ final class AppModel {
     var checkupProgress: String?
     var checkupDate: Date?
     var checkupResult: String?
+    /// What "Clean what is ticked" is doing, item by item; kept once finished to show what came back.
+    var checkupCleaning: CheckupCleaning?
     /// Which step of the checkup is running (index into CheckupStep.allCases).
     var checkupStep: Int = 0
     /// Docker is installed but not running, so its disk could not be measured.
@@ -585,6 +587,26 @@ final class AppModel {
     /// Running services that may be using a cache. Deliberately conservative: a service counts if any of its
     /// processes works inside the cache's folder *or in a parent of it* (e.g. `pnpm --filter` / `turbo` from the repo
     /// root), across every group (nested repos), and dependencies count for every service of their project.
+    /// Processes whose program lives inside the cache (an MCP server `uvx` unpacked there, a browser Playwright runs…),
+    /// named for the person: "colab-mcp, mcp-email-server". nil when none.
+    func processesRunning(from entry: CacheEntry) -> String? {
+        let prefix = entry.path.hasSuffix("/") ? entry.path : entry.path + "/"
+        // The program's own path, or how it was started: `uvx` starts the Python of an environment in the cache
+        // through a link, so the resolved executable is outside it but argv[0] and the script are inside.
+        let users = snapshot.processes.values.filter { p in
+            p.executablePath.hasPrefix(prefix) || p.args.prefix(2).contains { $0.hasPrefix(prefix) }
+        }
+        guard !users.isEmpty else { return nil }
+        let names = users.map { p -> String in
+            // A Python or Node interpreter: the script it runs says more than "python".
+            let script = p.args.dropFirst().first { !$0.hasPrefix("-") }
+            return ((script ?? p.executablePath) as NSString).lastPathComponent
+        }
+        var seen = Set<String>()
+        let unique = names.filter { seen.insert($0).inserted }
+        return unique.prefix(3).joined(separator: ", ") + (unique.count > 3 ? " +\(unique.count - 3)" : "")
+    }
+
     func services(using entry: CacheEntry) -> [(ProcessGroup, ServiceInfo)] {
         let base = (entry.path as NSString).deletingLastPathComponent
         let home = NSHomeDirectory()
@@ -1084,6 +1106,15 @@ final class AppModel {
     /// Returns how many bytes it got back. `report: false` leaves the toast and the history to the caller (the checkup).
     @discardableResult
     func clean(_ entry: CacheEntry, report: Bool = true) async -> UInt64 {
+        // `uv cache clean` and the like wait, without end, for every process running from the cache to let it go.
+        if case .command = entry.method, let users = processesRunning(from: entry), !users.isEmpty {
+            if report {
+                let message = L("%@ no se limpió: lo usan %@", L(entry.label), users)
+                show(message)
+                pushAlert(AlertEvent(title: L("Limpieza"), message: message, severity: .warning))
+            }
+            return 0
+        }
         if report { show(L("Limpiando %@…", L(entry.label))) }
         let message = await CacheScanner.clean(entry, env: loginEnv)
         var after: UInt64 = 0

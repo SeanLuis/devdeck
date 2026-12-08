@@ -19,10 +19,16 @@ struct CheckupCallout: View {
         HStack(spacing: 30) {
             // Disk as it is now; what the checkup can give back is the figure in the middle.
             // While it runs the ring is the checkup's own progress, in the neutral tint; after, the disk as it is.
-            RingGauge(value: model.checkupRunning ? model.checkupFraction : diskUsed, lineWidth: 8,
-                      colors: model.checkupRunning ? [Theme.tint, Theme.tint] : [Theme.link, Theme.tint, Theme.tint, Theme.danger]) {
+            let cleaning = model.checkupCleaningActive ? model.checkupCleaning : nil
+        // Progress is not an alarm: neutral while measuring or cleaning, coloured by level only for the disk.
+        RingGauge(value: cleaning?.fraction ?? (model.checkupRunning ? model.checkupFraction : diskUsed), lineWidth: 8, semantic: !model.checkupBusy) {
                 VStack(spacing: 2) {
-                    if model.checkupRunning {
+                    if let cleaning {
+                        Text(Fmt.bytes(cleaning.freedDisk)).font(.system(size: onOverview ? 22 : 26, weight: .semibold).monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.6).contentTransition(.numericText())
+                        Text(L("liberados")).font(.system(.caption).weight(.semibold)).foregroundStyle(Theme.secondaryText)
+                        Text(L("de %@", Fmt.bytes(cleaning.total))).font(.caption2).foregroundStyle(Theme.tertiaryText)
+                    } else if model.checkupRunning {
                         Text("\(Int((model.checkupFraction * 100).rounded()))%").font(.system(size: onOverview ? 24 : 30, weight: .semibold).monospacedDigit())
                             .contentTransition(.numericText())
                         Text(L("revisado")).font(.system(.caption).weight(.semibold)).foregroundStyle(Theme.secondaryText)
@@ -35,7 +41,7 @@ struct CheckupCallout: View {
                             .lineLimit(1).minimumScaleFactor(0.7)
                         Text(L("libres")).font(.system(.caption).weight(.semibold)).foregroundStyle(Theme.secondaryText)
                     }
-                    if !model.checkupRunning {
+                    if !model.checkupBusy {
                         Text(L("de %@", Fmt.bytes(s.diskTotal))).font(.caption2).foregroundStyle(Theme.tertiaryText)
                     }
                 }
@@ -56,22 +62,30 @@ struct CheckupCallout: View {
                 }
                 if model.checkupRunning { CheckupStepsList() }
                 HStack(spacing: 14) {
-                    if found && !model.checkupRunning {
+                    if found && !model.checkupBusy {
                         MetricRing(title: L("Disco"), value: s.diskTotal > 0 ? Double(disk) / Double(s.diskTotal) : 0, text: Fmt.bytes(disk),
                                    subtitle: L("recuperables"), size: 72, colors: [Theme.tint, Theme.tint])
-                        MetricRing(title: L("Memoria"), value: s.memTotal > 0 ? Double(memory) / Double(s.memTotal) : 0, text: Fmt.bytes(memory),
-                                   subtitle: L("aproximado"), size: 72, colors: [Theme.tint, Theme.tint])
+                        if memory > 0 {
+                            MetricRing(title: L("Memoria"), value: s.memTotal > 0 ? Double(memory) / Double(s.memTotal) : 0, text: Fmt.bytes(memory),
+                                       subtitle: L("aproximado"), size: 72, colors: [Theme.tint, Theme.tint])
+                        }
                         MetricRing(title: L("Marcados"), value: model.checkupItems.isEmpty ? 0 : Double(model.checkupSelection.count) / Double(model.checkupItems.count),
                                    text: "\(model.checkupSelection.count)", subtitle: L("de %@", "\(model.checkupItems.count)"), size: 72, colors: [Theme.tint, Theme.tint])
                         Spacer(minLength: 0)
                     }
-                    Button(action: act) {
-                        Label(buttonTitle(found: found), systemImage: model.checkupRunning ? "hourglass" : found && onOverview ? "arrow.right" : "stethoscope")
+                    if let cleaning, !onOverview {
+                        Button { model.stopCheckupCleaning() } label: { Label(L("Detener"), systemImage: "stop.circle") }
+                            .buttonStyle(.pill(prominent: false))
+                            .disabled(cleaning.stopRequested)
+                    } else {
+                        Button(action: act) {
+                            Label(buttonTitle(found: found), systemImage: model.checkupBusy ? "hourglass" : found && onOverview ? "arrow.right" : "stethoscope")
+                        }
+                        .buttonStyle(.pill(prominent: !model.checkupBusy))
+                        .disabled(model.checkupBusy && !onOverview)
+                        .keyboardShortcut(onOverview ? nil : .defaultAction)
                     }
-                    .buttonStyle(.pill(prominent: !model.checkupRunning))
-                    .disabled(model.checkupRunning)
-                    .keyboardShortcut(onOverview ? nil : .defaultAction)
-                    if let date = model.checkupDate, !model.checkupRunning {
+                    if let date = model.checkupDate, !model.checkupBusy {
                         Text(L("revisado %@", relative(date))).font(.caption).foregroundStyle(Theme.tertiaryText)
                     }
                 }
@@ -80,23 +94,30 @@ struct CheckupCallout: View {
         }
         .padding(20)
         .glass(cornerRadius: 12)
-        .animation(.easeOut(duration: 0.2), value: model.checkupRunning)
+        .animation(.easeOut(duration: 0.2), value: model.checkupBusy)
+        .animation(.easeOut(duration: 0.35), value: model.checkupCleaning?.fraction ?? 0)
         .animation(.easeOut(duration: 0.35), value: model.checkupFraction)
     }
 
     private func dotColor(found: Bool) -> Color {
+        if model.checkupCleaningActive { return Theme.success }
         if model.checkupRunning { return Theme.tint }
         guard model.checkupDate != nil else { return Theme.tint }
         return found ? Theme.warning : Theme.success
     }
 
     private func title(found: Bool) -> String {
+        if model.checkupCleaningActive { return L("Limpiando tu Mac…") }
         if model.checkupRunning { return L("Revisando tu Mac…") }
         guard model.checkupDate != nil else { return L("¿Cuánto espacio te sobra?") }
         return found ? L("Hay espacio que recuperar") : L("Tu Mac está en orden")
     }
 
     private func detail(found: Bool) -> String {
+        if let cleaning = model.checkupCleaning, !cleaning.finished {
+            guard let current = cleaning.current else { return L("Terminando…") }
+            return "\(current.group.title) · \(current.title)"
+        }
         if model.checkupRunning { return model.cacheScanProgress ?? model.checkupProgress ?? "" }
         guard model.checkupDate != nil else {
             return L("En un minuto mide cachés, builds, Docker, Xcode, procesos olvidados y memoria retenida. No borra nada sin preguntarte.")
@@ -110,14 +131,15 @@ struct CheckupCallout: View {
     }
 
     private func buttonTitle(found: Bool) -> String {
-        if model.checkupRunning { return L("Revisando") }
+        if model.checkupCleaningActive { return onOverview ? L("Ver la limpieza") : L("Limpiando") }
+        if model.checkupRunning { return onOverview ? L("Ver la revisión") : L("Revisando") }
         if onOverview { return found ? L("Ver y limpiar") : L("Revisar mi Mac") }
         return model.checkupDate == nil ? L("Revisar mi Mac") : L("Revisar otra vez")
     }
 
     private func act() {
         if onOverview {
-            let rerun = model.checkupDate == nil
+            let rerun = model.checkupDate == nil && !model.checkupBusy
             model.selectedSection = .checkup
             if rerun { Task { await model.runCheckup() } }
         } else {

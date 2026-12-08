@@ -22,8 +22,8 @@ public enum CleanMethod: Codable, Sendable, Hashable {
     case command([String])
     case deleteFilesOlderThan(days: Int, extensions: [String])
     /// Removes the folders and files `depth` levels down (1 = direct children) that nothing touched in `days` days.
-    /// For folders, the newest file inside counts, so one still being written to stays.
-    case deleteStale(days: Int, depth: Int)
+    /// For folders, the newest file inside counts, so one still being written to stays. `prefix`: only names that start with it.
+    case deleteStale(days: Int, depth: Int, prefix: String? = nil)
 }
 
 public struct CacheEntry: Identifiable, Codable, Sendable, Hashable {
@@ -221,6 +221,7 @@ public enum CacheScanner {
             .init(path: "\(h)/.claude/paste-cache", label: "Claude Code — pegados", kind: .agentData, note: "Textos e imágenes pegados en sesiones", regenerate: "—", method: .deleteStale(days: 7, depth: 1), safe: true),
             .init(path: "\(h)/.codex/shell_snapshots", label: "Codex — snapshots de shell", kind: .agentData, note: "Copia del entorno de shell de cada sesión de Codex", regenerate: "Se crea al abrir una sesión", method: .deleteStale(days: 2, depth: 1), safe: true),
             .init(path: "\(h)/.codex/tmp", label: "Codex — temporales", kind: .agentData, note: "Archivos temporales de Codex", regenerate: "Se crean solos", method: .deleteStale(days: 1, depth: 1), safe: true),
+            .init(path: "\(h)/.codex/.tmp", label: "Codex — copias temporales de repos", kind: .agentData, note: "Copias de repositorios que Codex clona para trabajar (git-…); borra las de más de 1 día", regenerate: "Se crean solas", method: .deleteStale(days: 1, depth: 1, prefix: "git-"), safe: true),
             .init(path: "\(h)/.codex/cache", label: "Codex — caché", kind: .agentData, note: "Caché de apps y plugins de Codex", regenerate: "Automático", method: .deleteContents, safe: true),
             .init(path: "\(h)/.codex/log", label: "Codex — logs", kind: .agentData, note: "Logs de Codex", regenerate: "—", method: .deleteStale(days: 7, depth: 1), safe: true),
             .init(path: "\(h)/.gemini/tmp", label: "Gemini — temporales", kind: .agentData, note: "Archivos temporales de Gemini CLI", regenerate: "Se crean solos", method: .deleteStale(days: 1, depth: 1), safe: true),
@@ -263,8 +264,8 @@ public enum CacheScanner {
         case .deleteFilesOlderThan(let days, let extensions):
             let removed = deleteFiles(in: entry.path, olderThanDays: days, extensions: extensions)
             return L("Borrados %@ archivos de más de %@ días en %@", "\(removed)", "\(days)", L(entry.label))
-        case .deleteStale(let days, let depth):
-            let removed = deleteStaleItems(in: entry.path, olderThanDays: days, depth: depth)
+        case .deleteStale(let days, let depth, let prefix):
+            let removed = deleteStaleItems(in: entry.path, olderThanDays: days, depth: depth, prefix: prefix)
             return L("Borrados %@ elementos sin tocar en %@ días en %@", "\(removed)", "\(days)", L(entry.label))
         }
     }
@@ -282,7 +283,7 @@ public enum CacheScanner {
     }
 
     /// Removes the items `depth` levels under `path` that nothing touched in `days` days. Returns how many went.
-    static func deleteStaleItems(in path: String, olderThanDays days: Int, depth: Int, now: Date = Date()) -> Int {
+    static func deleteStaleItems(in path: String, olderThanDays days: Int, depth: Int, prefix: String? = nil, now: Date = Date()) -> Int {
         let fm = FileManager.default
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
         var level = [path]
@@ -294,7 +295,7 @@ public enum CacheScanner {
             }
         }
         var removed = 0
-        for item in level {
+        for item in level where prefix.map({ (item as NSString).lastPathComponent.hasPrefix($0) }) ?? true {
             guard let newest = newestDate(under: item), newest < cutoff else { continue }
             if (try? fm.removeItem(atPath: item)) != nil { removed += 1 }
         }

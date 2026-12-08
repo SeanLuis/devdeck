@@ -718,7 +718,7 @@ struct RowActions<Content: View>: View {
     }
 }
 
-private struct ShowMoreButton: View {
+struct ShowMoreButton: View {
     @Binding var expanded: Bool
     let hidden: Int
     var body: some View {

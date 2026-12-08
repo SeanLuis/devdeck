@@ -104,7 +104,7 @@ struct GlobalCacheRow: View {
     private var actionLabel: String {
         switch entry.method {
         case .command: return L("Limpiar")
-        case .deleteFilesOlderThan(let days, _), .deleteStale(let days, _): return L("Borrar > %@ días", "\(days)")
+        case .deleteFilesOlderThan(let days, _), .deleteStale(let days, _, _): return L("Borrar > %@ días", "\(days)")
         default: return L("Vaciar")
         }
     }

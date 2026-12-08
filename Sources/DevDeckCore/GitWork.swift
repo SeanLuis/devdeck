@@ -13,8 +13,24 @@ public enum WorktreeOwner: String, Sendable, CaseIterable {
         (.claude, ".claude/worktrees"), (.codex, ".codex/worktrees"), (.gemini, ".gemini/worktrees"), (.person, ".worktrees"),
     ]
 
+    /// Folders in the home directory where agents keep worktrees outside the repository (`~/.codex/worktrees/<id>/<repo>`…).
+    public static let homeFolders: [(owner: WorktreeOwner?, folder: String)] = [
+        (.codex, ".codex/worktrees"), (.claude, ".claude/worktrees"), (.claude, ".claude-worktrees"), (.gemini, ".gemini/worktrees"),
+        (nil, ".cursor/worktrees"), (nil, "conductor/workspaces"),
+    ]
+
     public static func of(path: String) -> WorktreeOwner? {
         for (owner, folder) in folders where path.contains("/" + folder + "/") { return owner }
+        for (owner, folder) in homeFolders where path.contains("/" + folder + "/") { return owner }
+        return nil
+    }
+
+    /// From the branch an agent names it with (`claude/fix-login`), for worktrees it put next to the repository.
+    public static func of(branch: String?) -> WorktreeOwner? {
+        guard let branch else { return nil }
+        if branch.hasPrefix("claude/") { return .claude }
+        if branch.hasPrefix("codex/") { return .codex }
+        if branch.hasPrefix("gemini/") { return .gemini }
         return nil
     }
 }
@@ -32,7 +48,7 @@ public struct GitWorktree: Identifiable, Hashable, Sendable {
     public var id: String { path }
     public let path: String
     /// Who made it, when it sits in an agent's folder.
-    public var owner: WorktreeOwner? { WorktreeOwner.of(path: path) }
+    public var owner: WorktreeOwner? { WorktreeOwner.of(path: path) ?? WorktreeOwner.of(branch: branch) }
     /// nil when HEAD is detached.
     public var branch: String?
     public var head: String = ""
@@ -126,6 +142,75 @@ public enum GitWork {
             let folder = String(gitFile.dropLast(5))
             return fm.fileExists(atPath: gitFile) ? folder : nil
         }
+    }
+
+    /// A linked worktree's `.git` is a file, `gitdir: /repo/.git/worktrees/<name>`. Returns that repository and record.
+    /// nil for a normal repository (`.git` is a folder) and for a submodule (`gitdir: …/.git/modules/…`).
+    public static func worktreeRecord(of folder: String) -> (repo: String, record: String)? {
+        var isDir: ObjCBool = false
+        let dotGit = folder + "/.git"
+        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDir), !isDir.boolValue,
+              let text = try? String(contentsOfFile: dotGit, encoding: .utf8),
+              let line = text.split(separator: "\n").first, line.hasPrefix("gitdir:") else { return nil }
+        var gitdir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        if !gitdir.hasPrefix("/") { gitdir = ((folder as NSString).appendingPathComponent(gitdir) as NSString).standardizingPath }
+        guard let range = gitdir.range(of: "/.git/worktrees/") else { return nil }
+        return (String(gitdir[..<range.lowerBound]), gitdir)
+    }
+
+    /// The repository a worktree folder belongs to, wherever the folder is.
+    public static func mainRepo(ofWorktree folder: String) -> String? { worktreeRecord(of: folder)?.repo }
+
+    /// The repository root a folder sits in, walking up: the main repository when it is inside a linked worktree.
+    /// Reads `.git` only; no git process.
+    public static func repoRoot(of folder: String) -> String? {
+        let fm = FileManager.default
+        var dir = (folder as NSString).standardizingPath
+        let home = NSHomeDirectory()
+        while dir != "/" && dir != home && !dir.isEmpty {
+            if fm.fileExists(atPath: dir + "/.git") {
+                if let record = worktreeRecord(of: dir) { return record.repo }
+                return dir
+            }
+            dir = (dir as NSString).deletingLastPathComponent
+        }
+        return nil
+    }
+
+    /// A worktree folder found in an agent's own folder (`~/.codex/worktrees/…`).
+    public struct HomeWorktree: Hashable, Sendable {
+        public let path: String
+        /// The repository it belongs to; nil when its `.git` does not point to one.
+        public let repo: String?
+        /// Git no longer has it on record (the repository was deleted or the worktree pruned): only a folder is left.
+        public let orphan: Bool
+        public var owner: WorktreeOwner? { WorktreeOwner.of(path: path) }
+    }
+
+    /// Every worktree folder under the agents' home folders, a few levels down, with the repository it belongs to.
+    public static func homeWorktrees(home: String = NSHomeDirectory(), maxDepth: Int = 3) -> [HomeWorktree] {
+        let fm = FileManager.default
+        var found: [HomeWorktree] = []
+        for (_, folder) in WorktreeOwner.homeFolders {
+            var queue: [(String, Int)] = [(home + "/" + folder, 0)]
+            while !queue.isEmpty {
+                let (dir, depth) = queue.removeFirst()
+                if depth > 0, fm.fileExists(atPath: dir + "/.git") {
+                    if let record = worktreeRecord(of: dir) {
+                        let recorded = fm.fileExists(atPath: record.record) && fm.fileExists(atPath: record.repo + "/.git")
+                        found.append(HomeWorktree(path: dir, repo: record.repo, orphan: !recorded))
+                    }
+                    continue
+                }
+                guard depth < maxDepth, let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+                for name in names where !name.hasPrefix(".") {
+                    var isDir: ObjCBool = false
+                    let child = dir + "/" + name
+                    if fm.fileExists(atPath: child, isDirectory: &isDir), isDir.boolValue { queue.append((child, depth + 1)) }
+                }
+            }
+        }
+        return found
     }
 
     /// `git branch --merged` output → agent branches, minus those checked out somewhere.

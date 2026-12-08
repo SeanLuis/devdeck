@@ -104,6 +104,40 @@ enum SnapshotRunner {
                 }
                 await render(RootView().environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language), size: CGSize(width: 1400, height: height), to: "\(outDir)/\(section.rawValue).png")
             }
+            // `--checkup-states`: a real checkup (nothing is deleted), then the confirmation, the cleaning as it goes, its summary and the Dock icon.
+            if CommandLine.arguments.contains("--checkup-states") {
+                await model.runCheckup()
+                let look = { (view: AnyView) in view.environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language) }
+                model.selectedSection = .checkup
+                await render(look(AnyView(RootView())), size: CGSize(width: 1400, height: height), to: "\(outDir)/checkup-found.png")
+                await render(look(AnyView(CheckupConfirmSheet(confirm: {}, cancel: {}).background(Theme.surface))), size: CGSize(width: 560, height: 620), to: "\(outDir)/checkup-confirm.png")
+                let chosen = model.checkupItems.filter { model.checkupSelection.contains($0.id) }.sorted { $0.bytes > $1.bytes }
+                var cleaning = CheckupCleaning(items: Array(chosen.prefix(9)))
+                for index in cleaning.rows.indices {
+                    switch index {
+                    case 0, 1, 3: cleaning.rows[index].status = .done(cleaning.rows[index].bytes); cleaning.freedDisk += cleaning.rows[index].bytes
+                    case 2: cleaning.rows[index].status = .skipped(L("lo usan %@", "colab-mcp, mcp-email-server"))
+                    case 4: cleaning.rows[index].status = .running
+                    default: break
+                    }
+                }
+                model.checkupCleaning = cleaning
+                await render(look(AnyView(RootView())), size: CGSize(width: 1400, height: height), to: "\(outDir)/checkup-cleaning.png")
+                cleaning.finished = true
+                cleaning.ended = cleaning.started.addingTimeInterval(74)
+                cleaning.rows[4].status = .done(cleaning.rows[4].bytes); cleaning.freedDisk += cleaning.rows[4].bytes
+                if cleaning.rows.count > 5 { cleaning.rows[5].status = .failed(L("no se pudo borrar")) }
+                for index in cleaning.rows.indices.dropFirst(6) { cleaning.rows[index].status = .done(cleaning.rows[index].bytes); cleaning.freedDisk += cleaning.rows[index].bytes }
+                model.checkupCleaning = cleaning
+                await render(look(AnyView(RootView())), size: CGSize(width: 1400, height: height), to: "\(outDir)/checkup-summary.png")
+                model.checkupCleaning = nil
+                let dock = DockProgressView(frame: NSRect(x: 0, y: 0, width: 256, height: 256))
+                dock.step = 42; dock.cleaning = true
+                if let rep = dock.bitmapImageRepForCachingDisplay(in: dock.bounds) {
+                    dock.cacheDisplay(in: dock.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(outDir)/dock.png"))
+                }
+            }
             await render(MenuBarView().environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language), size: CGSize(width: 384, height: 900), to: "\(outDir)/menubar.png")
             await render(MenuBarLabel().environment(model).padding(8).background(Color.black).environment(\.colorScheme, .dark), size: CGSize(width: 190, height: 36), to: "\(outDir)/menubar-label.png")
             await render(CommandPaletteView(floating: true).environment(model).appAppearance(model.settings.appearance).appLanguage(model.settings.language), size: CGSize(width: 780, height: 540), to: "\(outDir)/palette.png")
