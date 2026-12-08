@@ -109,6 +109,10 @@ struct SettingsView: View {
                         row(L("Modelo de Codex"), L("Vacío o “default” usa el de tu configuración")) {
                             TextField("default", text: $model.settings.ai.codexModel).textFieldStyle(.roundedBorder).frame(width: 240)
                         }
+                    case .gemini:
+                        row(L("Modelo de Gemini CLI"), L("Vacío o “default” usa el de tu configuración")) {
+                            TextField("default", text: $model.settings.ai.geminiModel).textFieldStyle(.roundedBorder).frame(width: 240)
+                        }
                     case .openAI:
                         keyRow
                         if let status = model.aiKeyStatus {

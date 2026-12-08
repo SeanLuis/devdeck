@@ -349,7 +349,7 @@ enum CLI {
             let json = AISnapshotBuilder.build(snapshot: snap, system: sys, caches: [], alerts: [], memoryTrendMB: [:])
             var config = AIConfig()
             print("available:", AIEngine.available(env: env, store: store, config: config).map(\.title))
-            for provider in [AIProvider.claudeCode, .codex] {
+            for provider in [AIProvider.claudeCode, .codex, .gemini] {
                 config.provider = provider
                 do {
                     let backend = try AIEngine.backend(config: config, store: store, env: env)

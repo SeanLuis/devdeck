@@ -46,7 +46,11 @@ extension AppModel {
 
     /// Opens the session again in Terminal, in its own folder, with its own agent.
     func resumeSession(_ entry: SessionEntry) {
-        let name = entry.agent == "Codex" ? "codex" : "claude"
+        // Antigravity is an app: it opens on the conversation's folder, where the conversation is listed.
+        guard let name = entry.resumeBinary else {
+            openInAntigravity(folder: entry.folder)
+            return
+        }
         guard let binary = LoginEnvironment.which(name, env: loginEnv) else {
             show(L("No se encontró %@ en este Mac", name))
             return
@@ -70,7 +74,26 @@ extension AppModel {
     }
 }
 
-/// Every past session of Claude Code and Codex: find one by what was said in it and open it again.
+extension AppModel {
+    static var antigravityApp: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.antigravity")
+    }
+
+    /// Opens a folder in Antigravity (its conversations there are listed in its Agent Manager).
+    func openInAntigravity(folder: String) {
+        guard let app = Self.antigravityApp else { show(L("No se encontró %@ en este Mac", "Antigravity")); return }
+        if !folder.isEmpty, !FileManager.default.fileExists(atPath: folder) {
+            show(L("La carpeta de esa sesión ya no existe: %@", Fmt.tilde(folder)))
+            return
+        }
+        let urls = folder.isEmpty ? [] : [URL(fileURLWithPath: folder)]
+        NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            if let error { Task { @MainActor in self?.show(error.localizedDescription) } }
+        }
+    }
+}
+
+/// Every past session of Claude Code, Codex, Gemini CLI and Antigravity: find one by what was said in it and open it again.
 struct SessionsPanel: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
@@ -106,6 +129,8 @@ struct SessionsPanel: View {
                         Text(L("Todos los agentes")).tag("")
                         Text("Claude Code").tag("Claude Code")
                         Text("Codex").tag("Codex")
+                        Text("Gemini CLI").tag("Gemini CLI")
+                        Text("Antigravity").tag("Antigravity")
                     }
                     .labelsHidden().fixedSize()
                     Button(L("Buscar")) { search() }.buttonStyle(.bordered).disabled(query.trimmingCharacters(in: .whitespaces).count < 2)
@@ -164,8 +189,13 @@ struct SessionRow: View {
             if let hit, hit.count > 1 { Pill(text: plural(hit.count, "%d mención", "%d menciones")) }
             Button { model.reveal(entry.file) } label: { Image(systemName: "doc.text.magnifyingglass") }
                 .buttonStyle(.icon).help(L("Muestra en Finder el archivo con la conversación de esta sesión"))
-            Button(L("Retomar")) { model.resumeSession(entry) }
-                .buttonStyle(.pill).help(L("Abre Terminal en su carpeta y continúa esta sesión donde quedó"))
+            if entry.resumeBinary == nil {
+                Button(L("Abrir")) { model.resumeSession(entry) }
+                    .buttonStyle(.pill).help(L("Abre %@ en la carpeta de esta conversación", entry.agent))
+            } else {
+                Button(L("Retomar")) { model.resumeSession(entry) }
+                    .buttonStyle(.pill).help(L("Abre Terminal en su carpeta y continúa esta sesión donde quedó"))
+            }
         }
         .padding(.vertical, 2)
     }

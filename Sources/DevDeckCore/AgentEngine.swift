@@ -2,12 +2,13 @@ import Foundation
 
 /// Which brain answers the copilot.
 public enum AIProvider: String, Codable, CaseIterable, Sendable {
-    case claudeCode, codex, openAI
+    case claudeCode, codex, gemini, openAI
 
     public var title: String {
         switch self {
         case .claudeCode: return "Claude Code"
         case .codex: return "Codex"
+        case .gemini: return "Gemini CLI"
         case .openAI: return "OpenAI API"
         }
     }
@@ -16,6 +17,7 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claudeCode: return L("Usa tu sesión de Claude Code. Sin API key.")
         case .codex: return L("Usa tu sesión de Codex. Sin API key.")
+        case .gemini: return L("Usa tu sesión de Gemini CLI. Sin API key.")
         case .openAI: return L("Llama a la API con tu propia key.")
         }
     }
@@ -24,6 +26,7 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claudeCode: return "claude"
         case .codex: return "codex"
+        case .gemini: return "gemini"
         case .openAI: return nil
         }
     }
@@ -110,6 +113,9 @@ public struct AgentCLIBackend: AIBackend {
             try Self.schemaJSON.write(to: schemaURL, atomically: true, encoding: .utf8)
             let args = codexArgs + ["--output-schema", schemaURL.path, instructions + "\n\n" + prompt]
             return try decodeLoose(codexMessage(from: try await run(args)))
+        case .gemini:
+            let schema = "\n\nResponde solo con un objeto JSON que siga este JSON Schema, sin texto alrededor:\n" + Self.schemaJSON
+            return try decodeLoose(try await gemini(prompt + schema))
         case .openAI:
             throw AgentEngineError.failed(L("Motor incorrecto"))
         }
@@ -132,6 +138,9 @@ public struct AgentCLIBackend: AIBackend {
             try schemaJSON.write(to: schemaURL, atomically: true, encoding: .utf8)
             let output = try await run(codexArgs + ["--output-schema", schemaURL.path, instructions + "\n\n" + prompt])
             return Data(Self.jsonBody(codexMessage(from: output)).utf8)
+        case .gemini:
+            let schema = "\n\nResponde solo con un objeto JSON que siga este JSON Schema, sin texto alrededor:\n" + schemaJSON
+            return Data(Self.jsonBody(try await gemini(prompt + schema, instructions: instructions)).utf8)
         case .openAI:
             throw AgentEngineError.failed(L("Motor incorrecto"))
         }
@@ -186,6 +195,8 @@ public struct AgentCLIBackend: AIBackend {
                     case .codex:
                         let output = try await run(codexArgs + [instructions + "\n\n" + finalPrompt])
                         continuation.yield(codexMessage(from: output))
+                    case .gemini:
+                        continuation.yield(try await gemini(finalPrompt))
                     case .openAI:
                         break
                     }
@@ -211,6 +222,52 @@ public struct AgentCLIBackend: AIBackend {
         var args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--color", "never"]
         if let model { args += ["-m", model] }
         return args
+    }
+
+    /// One headless Gemini CLI run: read-only (plan mode), no extensions or MCP servers, the instructions as its system prompt.
+    /// Returns the answer text. A Gemini CLI that is not signed in says so instead of waiting for a browser.
+    private func gemini(_ prompt: String, instructions: String? = nil) async throws -> String {
+        let system = workingDirectory.appendingPathComponent("gemini-system.md")
+        try (instructions ?? self.instructions).write(to: system, atomically: true, encoding: .utf8)
+        var args = ["-p", prompt, "-o", "json", "--approval-mode", "plan", "--skip-trust", "-e", "none", "--allowed-mcp-server-names", "none"]
+        if let model { args += ["-m", model] }
+        var env = environment
+        env["GEMINI_SYSTEM_MD"] = system.path
+        // Without a login it would offer to open a browser and wait; this makes it fail at once with a message instead.
+        env["NO_BROWSER"] = "true"
+        let result = await Shell.run(binaryPath, args, cwd: workingDirectory.path, env: env, timeout: 180)
+        let output = result.stdout + "\n" + result.stderr
+        if Self.geminiNeedsLogin(output) { throw AgentEngineError.failed(L("Gemini CLI necesita iniciar sesión: abre Terminal, ejecuta “gemini” y entra con tu cuenta de Google.")) }
+        if result.timedOut { throw AgentEngineError.failed(L("%@ tardó demasiado en responder", provider.title)) }
+        let parsed = Self.geminiAnswer(result.stdout)
+        if let usage = parsed.usage { record(usage) }
+        if let error = parsed.error { throw AgentEngineError.failed(L("%@ falló: %@", provider.title, error)) }
+        guard let answer = parsed.text else {
+            throw AgentEngineError.failed(L("%@ falló (%@): %@", provider.title, "\(result.status)", String(output.suffix(300))))
+        }
+        return answer
+    }
+
+    /// Gemini CLI asks to open a browser (and waits) when it has no valid login.
+    static func geminiNeedsLogin(_ output: String) -> Bool {
+        let text = output.lowercased()
+        return text.contains("manual authorization is required") || text.contains("opening authentication page") || text.contains("please set an auth method")
+            || text.contains("waiting for auth") || text.contains("login required")
+    }
+
+    /// `gemini -o json` → `{"response": "...", "stats": {"models": {name: {"tokens": {...}}}}, "error": {"message": "..."}}`.
+    static func geminiAnswer(_ stdout: String) -> (text: String?, error: String?, usage: [String: Any]?) {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(jsonBody(stdout).utf8)) as? [String: Any] else { return (nil, nil, nil) }
+        let error = ((obj["error"] as? [String: Any])?["message"] as? String) ?? (obj["error"] as? String)
+        var input = 0, output = 0, cached = 0
+        for case let model as [String: Any] in ((obj["stats"] as? [String: Any])?["models"] as? [String: Any])?.values ?? [String: Any]().values {
+            let tokens = model["tokens"] as? [String: Any] ?? [:]
+            input += (tokens["prompt"] as? NSNumber)?.intValue ?? 0
+            output += ((tokens["candidates"] as? NSNumber)?.intValue ?? 0) + ((tokens["thoughts"] as? NSNumber)?.intValue ?? 0)
+            cached += (tokens["cached"] as? NSNumber)?.intValue ?? 0
+        }
+        let usage: [String: Any]? = input + output > 0 ? ["input_tokens": input, "output_tokens": output, "cached_input_tokens": cached] : nil
+        return (obj["response"] as? String, error, usage)
     }
 
     /// Last `agent_message` of a `codex exec --json` run.
@@ -286,11 +343,12 @@ public enum AIEngine {
             var client = OpenAIClient(config: config, apiKey: key)
             client.purpose = purpose
             return client
-        case .claudeCode, .codex:
+        case .claudeCode, .codex, .gemini:
             let name = config.provider.binary ?? ""
             guard let path = LoginEnvironment.which(name, env: env) else { throw AgentEngineError.notInstalled(name) }
+            let model = config.provider == .claudeCode ? config.claudeModel : config.provider == .codex ? config.codexModel : config.geminiModel
             var backend = AgentCLIBackend(provider: config.provider, binaryPath: path,
-                                          model: config.provider == .claudeCode ? config.claudeModel : config.codexModel,
+                                          model: model,
                                           instructions: instructions, environment: env,
                                           workingDirectory: store.directory.appendingPathComponent("agent-cwd", isDirectory: true))
             backend.purpose = purpose

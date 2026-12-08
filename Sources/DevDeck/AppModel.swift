@@ -1182,6 +1182,7 @@ final class AppModel {
         switch settings.ai.provider {
         case .claudeCode: return "Claude Code" + (settings.ai.claudeModel == "default" ? "" : " · \(settings.ai.claudeModel)")
         case .codex: return "Codex" + (settings.ai.codexModel == "default" ? "" : " · \(settings.ai.codexModel)")
+        case .gemini: return "Gemini CLI" + (settings.ai.geminiModel == "default" ? "" : " · \(settings.ai.geminiModel)")
         case .openAI: return settings.ai.model
         }
     }

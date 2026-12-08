@@ -42,6 +42,7 @@ public struct AIConfig: Codable, Hashable, Sendable {
     /// Model for analyses nobody asked for (alerts): the small, fast one by default.
     public var claudeAutoModel: String = "haiku"
     public var codexModel: String = "default"
+    public var geminiModel: String = "default"
     public var model: String = "gpt-6-luna"
     public var baseURL: String = "https://api.openai.com/v1"
     /// Legacy: a .env file with OPENAI_API_KEY. Migrated into the app's own key storage on launch.
@@ -67,6 +68,7 @@ public struct AIConfig: Codable, Hashable, Sendable {
         claudeModel = try c.decodeIfPresent(String.self, forKey: .claudeModel) ?? d.claudeModel
         claudeAutoModel = try c.decodeIfPresent(String.self, forKey: .claudeAutoModel) ?? d.claudeAutoModel
         codexModel = try c.decodeIfPresent(String.self, forKey: .codexModel) ?? d.codexModel
+        geminiModel = try c.decodeIfPresent(String.self, forKey: .geminiModel) ?? d.geminiModel
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? d.model
         baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? d.baseURL
         envFilePath = try c.decodeIfPresent(String.self, forKey: .envFilePath)

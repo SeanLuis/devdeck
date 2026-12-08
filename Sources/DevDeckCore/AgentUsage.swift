@@ -170,6 +170,7 @@ public actor AgentUsageScanner {
         ("OpenCode", "opencode", ".local/share/opencode"),
         ("Devin", "devin", ".local/share/devin"),
         ("Cursor Agent", "cursor-agent", ".cursor"),
+        ("Antigravity", "agy", ".gemini/antigravity"),
         ("Aider", "aider", nil),
     ]
 
@@ -177,7 +178,9 @@ public actor AgentUsageScanner {
     public func installs(env: [String: String]) async -> [AgentInstall] {
         var out: [AgentInstall] = []
         for agent in Self.known {
-            let path = LoginEnvironment.which(agent.binary, env: env)
+            var path = LoginEnvironment.which(agent.binary, env: env)
+            // Antigravity is an app, not a command.
+            if path == nil, agent.name == "Antigravity", FileManager.default.fileExists(atPath: "/Applications/Antigravity.app") { path = "/Applications/Antigravity.app" }
             let data = agent.data.map { home + "/" + $0 }
             var install = AgentInstall(name: agent.name, binary: agent.binary, path: path, version: nil,
                                        dataPath: data.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil })

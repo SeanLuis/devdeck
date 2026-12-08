@@ -12,6 +12,9 @@
 - Checkup: items and groups with nothing to get back are no longer shown, and a group still being measured shows "measuring…" instead of "Zero KB"
 - Agents' temporary folders (Claude Code, Codex, Gemini, Antigravity) under Caches, globally and per project, including the repository copies Codex leaves in `~/.codex/.tmp` (only `git-…` ones untouched for a day); Flutter builds, `.dart_tool` and CocoaPods are recognized as caches
 - The main sidebar folds to its icons (⌃⌘S), with RAM and CPU as small rings
+- Antigravity: its conversations are in Sessions with their title and folder, searchable by what was said, and "Open" takes Antigravity to that folder. The app counts as an agent in the load by origin and in the agents list, and its web cache, compiled code and a downloaded update are under Caches (the update unticked)
+- Gemini CLI: its chats are in Sessions and "Resume" reopens them with `gemini --resume`. It can also be the copilot's engine (Settings → AI): read-only, without extensions or MCP servers, and when it is not signed in it says so instead of waiting for a browser
+- Sessions: Codex sessions are titled by what was asked, not by the AGENTS.md Codex sends first, and the sessions of Codex's own permission reviewer are no longer listed
 
 ## 0.1.14
 

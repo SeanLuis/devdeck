@@ -22,6 +22,7 @@ struct SessionLibraryTests {
         let codex = [
             #"{"timestamp":"2026-11-02T10:00:00Z","type":"session_meta","payload":{"id":"cx-1","cwd":"/work/api"}}"#,
             #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#,
+            ##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work/api\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>"}]}}"##,
             #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Add a health endpoint"}]}}"#,
             #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Added GET /healthz."}]}}"#,
         ]
@@ -47,6 +48,52 @@ struct SessionLibraryTests {
         var known = Dictionary(uniqueKeysWithValues: all.map { ($0.file, $0) })
         known[claude.file]?.title = "kept"
         #expect(SessionLibrary.list(home: home, known: known).first { $0.agent == "Claude Code" }?.title == "kept")
+    }
+
+    @Test func readsAntigravityAndGeminiConversations() async throws {
+        let home = NSTemporaryDirectory() + "devdeck-ag-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let base = home + "/.gemini/antigravity"
+        try FileManager.default.createDirectory(atPath: base + "/conversations", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: home + "/.gemini/tmp/shop/chats", withIntermediateDirectories: true)
+        // The columns DevDeck reads, as Antigravity names them; a subagent (nesting 1) is not listed on its own.
+        let sql = """
+        CREATE TABLE conversation_summaries (conversation_id text, title text, preview text, step_count integer, last_modified_time datetime,
+          workspace_uris text, agent_name text, nesting_depth integer, killed numeric);
+        INSERT INTO conversation_summaries VALUES ('c-1', 'Launch post', '', 44, '2026-12-07 13:44:44.764937+00:00', '["file:///work/my%20shop"]', '', 0, 0);
+        INSERT INTO conversation_summaries VALUES ('c-2', '', 'Fix the build', 10, '2026-12-06 09:00:00+00:00', '["file:///work/api"]', '', 0, 0);
+        INSERT INTO conversation_summaries VALUES ('c-3', '', '', 5, '2026-12-06 10:00:00+00:00', '["file:///work/api"]', 'storage-engineer', 1, 0);
+        CREATE VIRTUAL TABLE conversations_fts USING fts5(conversation_id UNINDEXED, title, user_body, agent_body);
+        INSERT INTO conversations_fts VALUES ('c-1', 'Launch post', 'Write the LinkedIn post', 'Here is the post for LinkedIn and another LinkedIn one');
+        """
+        #expect(await Shell.run("/usr/bin/sqlite3", [base + "/conversation_summaries.db", sql], timeout: 20).ok)
+        try "x".write(toFile: base + "/conversations/c-1.db", atomically: true, encoding: .utf8)
+        try #"{"projects": {"/work/shop": "shop"}}"#.write(toFile: home + "/.gemini/projects.json", atomically: true, encoding: .utf8)
+        let chat = #"{"sessionId":"g-1","messages":[{"type":"user","content":"Explain the cache layer"},{"type":"gemini","content":"It keeps responses in Redis."}]}"#
+        try chat.write(toFile: home + "/.gemini/tmp/shop/chats/session-1.json", atomically: true, encoding: .utf8)
+
+        let all = SessionLibrary.list(home: home)
+        let antigravity = all.filter { $0.agent == SessionLibrary.antigravity }
+        #expect(antigravity.map(\.title) == ["Launch post", "Fix the build"])
+        #expect(antigravity.first?.project == "/work/my shop")
+        #expect(antigravity.first?.resumeBinary == nil)
+        let gemini = try #require(all.first { $0.agent == "Gemini CLI" })
+        #expect(gemini.project == "/work/shop" && gemini.title == "Explain the cache layer" && gemini.sessionID == "g-1")
+        #expect(gemini.resumeArguments == ["--resume", "g-1"] && gemini.resumeBinary == "gemini")
+
+        let hit = try #require(SessionLibrary.search("linkedin", in: antigravity[0]))
+        #expect(hit.count == 3 && hit.fromUser)
+        #expect(SessionLibrary.search("redis", in: gemini)?.fromUser == false)
+        #expect(SessionLibrary.search("nothing like this", in: antigravity[0]) == nil)
+    }
+
+    @Test func readsGeminiCLIAnswersAndNoticesAMissingLogin() {
+        let parsed = AgentCLIBackend.geminiAnswer(#"{"response":"{\"ok\":true}","stats":{"models":{"gemini-x":{"tokens":{"prompt":120,"candidates":30,"thoughts":5,"cached":20}}}}}"#)
+        #expect(parsed.text == #"{"ok":true}"#)
+        #expect((parsed.usage?["input_tokens"] as? Int) == 120 && (parsed.usage?["output_tokens"] as? Int) == 35)
+        #expect(AgentCLIBackend.geminiAnswer(#"{"error":{"message":"quota"}}"#).error == "quota")
+        #expect(AgentCLIBackend.geminiNeedsLogin("Manual authorization is required but the current session is non-interactive."))
+        #expect(!AgentCLIBackend.geminiNeedsLogin(#"{"response":"ok"}"#))
     }
 
     @Test func findsWhatWasSaidAndNothingElse() throws {

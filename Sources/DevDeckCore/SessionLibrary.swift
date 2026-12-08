@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A past conversation with a coding agent, as its transcript on disk describes it.
@@ -28,6 +29,16 @@ public struct SessionEntry: Identifiable, Hashable, Sendable {
 
     public var resumeArguments: [String] {
         agent == "Codex" ? ["resume", sessionID] : ["--resume", sessionID]
+    }
+
+    /// The command-line agent that reopens it; nil for an app (Antigravity), which is opened on the folder instead.
+    public var resumeBinary: String? {
+        switch agent {
+        case "Claude Code": return "claude"
+        case "Codex": return "codex"
+        case "Gemini CLI": return "gemini"
+        default: return nil
+        }
     }
 }
 
@@ -77,7 +88,115 @@ public enum SessionLibrary {
         if let walker = fm.enumerator(atPath: codex) {
             for case let name as String in walker where name.hasSuffix(".jsonl") { add(codex + "/" + name, describeCodex) }
         }
+        // Gemini CLI: one JSON file per chat under ~/.gemini/tmp/<project>/chats.
+        let gemini = home + "/.gemini/tmp"
+        let geminiProjects = geminiProjectFolders(home: home)
+        for folder in (try? fm.contentsOfDirectory(atPath: gemini)) ?? [] {
+            let chats = gemini + "/" + folder + "/chats"
+            let project = geminiProjects[folder] ?? (try? String(contentsOfFile: gemini + "/" + folder + "/.project_root", encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            for name in (try? fm.contentsOfDirectory(atPath: chats)) ?? [] where name.hasSuffix(".json") {
+                add(chats + "/" + name) { path, modified, size in describeGemini(path, project: project, modified: modified, size: size) }
+            }
+        }
+        // Antigravity keeps an index of its conversations; it is read as is, every time (a few dozen rows).
+        out += antigravitySessions(home: home)
         return out.sorted { $0.modified > $1.modified }
+    }
+
+    // MARK: Gemini CLI
+
+    /// Gemini CLI names each project's folder by a slug (`projects.json`) or by the SHA-256 of its path.
+    static func geminiProjectFolders(home: String) -> [String: String] {
+        var out: [String: String] = [:]
+        if let data = FileManager.default.contents(atPath: home + "/.gemini/projects.json"),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let projects = obj["projects"] as? [String: String] {
+            for (path, slug) in projects { out[slug] = path; out[sha256(path)] = path }
+        }
+        return out
+    }
+
+    static func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func geminiText(_ message: [String: Any]) -> (text: String, fromUser: Bool)? {
+        guard let type = message["type"] as? String, type == "user" || type == "gemini" else { return nil }
+        var text = message["content"] as? String ?? ""
+        if text.isEmpty, let parts = message["content"] as? [[String: Any]] { text = parts.compactMap { $0["text"] as? String }.joined(separator: "\n") }
+        return text.isEmpty ? nil : (text, type == "user")
+    }
+
+    static func describeGemini(_ path: String, project: String, modified: Date, size: UInt64) -> SessionEntry? {
+        guard size < 64 << 20, let data = FileManager.default.contents(atPath: path),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let messages = root["messages"] as? [[String: Any]] else { return nil }
+        guard let prompt = messages.lazy.compactMap({ geminiText($0) }).first(where: { $0.fromUser })?.text, let shown = plainPrompt(prompt) else { return nil }
+        let id = (root["sessionId"] as? String) ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        return SessionEntry(agent: "Gemini CLI", file: path, sessionID: id, project: project, title: oneLine(shown), modified: modified, sizeBytes: size)
+    }
+
+    // MARK: Antigravity
+
+    public static let antigravity = "Antigravity"
+
+    /// Antigravity's own conversations (not the subagents it starts), from `~/.gemini/antigravity/conversation_summaries.db`.
+    static func antigravitySessions(home: String) -> [SessionEntry] {
+        let base = home + "/.gemini/antigravity"
+        guard let db = SQLiteReader(path: base + "/conversation_summaries.db") else { return [] }
+        var out: [SessionEntry] = []
+        db.query("""
+            SELECT conversation_id, title, preview, last_modified_time, workspace_uris, agent_name, nesting_depth
+            FROM conversation_summaries WHERE killed = 0
+            """) { row in
+            guard row.int(6) == 0 else { return }
+            let id = row.text(0)
+            guard !id.isEmpty, let modified = antigravityDate(row.text(3)) else { return }
+            let file = base + "/conversations/\(id).db"
+            let size = ((try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? NSNumber)?.uint64Value ?? 0
+            let shown = [row.text(1), row.text(2), row.text(5)].first { !$0.isEmpty } ?? L("Conversación de Antigravity")
+            out.append(SessionEntry(agent: antigravity, file: file, sessionID: id, project: antigravityFolder(row.text(4)) ?? "",
+                                    title: oneLine(shown), modified: modified, sizeBytes: size))
+        }
+        return out
+    }
+
+    /// `["file:///Users/me/shop"]` → `/Users/me/shop`.
+    static func antigravityFolder(_ uris: String) -> String? {
+        guard let list = try? JSONSerialization.jsonObject(with: Data(uris.utf8)) as? [String],
+              let first = list.first, let url = URL(string: first), url.isFileURL else { return nil }
+        return url.path
+    }
+
+    /// "2026-12-08 13:00:58.240059+00:00", as Go writes it into SQLite.
+    static func antigravityDate(_ text: String) -> Date? {
+        guard text.count >= 19 else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ssXXXXX"
+        let zone = text.count > 19 ? String(text.suffix(6)) : "+00:00"
+        return formatter.date(from: String(text.prefix(19)) + (zone.hasPrefix("+") || zone.hasPrefix("-") ? zone : "+00:00"))
+    }
+
+    /// Antigravity indexes what was said in chunks; the matching ones are read and the words around the match kept.
+    static func searchAntigravity(_ query: String, in entry: SessionEntry) -> SessionHit? {
+        let db = (entry.file as NSString).deletingLastPathComponent
+        guard let reader = SQLiteReader(path: (db as NSString).deletingLastPathComponent + "/conversation_summaries.db") else { return nil }
+        var first: (String, Bool)?
+        var count = 0
+        reader.query("SELECT user_body, agent_body FROM conversations_fts WHERE conversation_id = ?", [.text(entry.sessionID)]) { row in
+            for (text, fromUser) in [(row.text(0), true), (row.text(1), false)] where count < hitsPerSession {
+                var rest = text[...]
+                while count < hitsPerSession, let range = rest.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+                    count += 1
+                    if first == nil, let around = snippet(String(text), query: query) { first = (around, fromUser) }
+                    rest = rest[range.upperBound...]
+                }
+            }
+        }
+        guard let first else { return nil }
+        return SessionHit(entry: entry, snippet: first.0, fromUser: first.1, count: count)
     }
 
     private static func lines(of path: String, head: Bool, bytes: Int) -> [Data] {
@@ -105,6 +224,8 @@ public enum SessionLibrary {
     static func plainPrompt(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("<"), !trimmed.hasPrefix("Caveat:"), !trimmed.hasPrefix("[Request interrupted") else { return nil }
+        // Codex sends the project's AGENTS.md as the first "user" message.
+        if trimmed.hasPrefix("# AGENTS.md instructions") || trimmed.contains("<INSTRUCTIONS>") { return nil }
         return trimmed
     }
 
@@ -180,6 +301,8 @@ public enum SessionLibrary {
             if id != nil, prompt != nil, !project.isEmpty { break }
         }
         guard let id, let prompt else { return nil }
+        // Codex's own reviewer of permission requests runs as a session of its own: not a conversation of the person's.
+        if prompt.hasPrefix("The following is the Codex agent history") { return nil }
         return SessionEntry(agent: "Codex", file: path, sessionID: id, project: project, title: oneLine(prompt), modified: modified, sizeBytes: size)
     }
 
@@ -233,6 +356,8 @@ public enum SessionLibrary {
     public static func search(_ query: String, in entry: SessionEntry) -> SessionHit? {
         let pattern = needle(query)
         let plain = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if entry.agent == antigravity { return plain.count >= 2 ? searchAntigravity(plain, in: entry) : nil }
+        if entry.agent == "Gemini CLI" { return plain.count >= 2 ? searchGemini(plain, in: entry) : nil }
         guard pattern.count >= 2, let data = try? Data(contentsOf: URL(fileURLWithPath: entry.file), options: .alwaysMapped) else { return nil }
         let codex = entry.agent == "Codex"
         var first: (String, Bool)?
@@ -261,6 +386,21 @@ public enum SessionLibrary {
                 count += 1
                 if first == nil { first = (around, said.fromUser) }
             }
+        }
+        guard let first else { return nil }
+        return SessionHit(entry: entry, snippet: first.0, fromUser: first.1, count: count)
+    }
+
+    static func searchGemini(_ query: String, in entry: SessionEntry) -> SessionHit? {
+        guard let data = FileManager.default.contents(atPath: entry.file),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let messages = root["messages"] as? [[String: Any]] else { return nil }
+        var first: (String, Bool)?
+        var count = 0
+        for message in messages where count < hitsPerSession {
+            guard let said = geminiText(message), let around = snippet(said.text, query: query) else { continue }
+            count += 1
+            if first == nil { first = (around, said.fromUser) }
         }
         guard let first else { return nil }
         return SessionHit(entry: entry, snippet: first.0, fromUser: first.1, count: count)

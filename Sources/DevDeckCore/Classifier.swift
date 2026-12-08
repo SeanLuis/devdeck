@@ -143,7 +143,7 @@ public struct Classifier {
     static let shells: Set<String> = ["zsh", "-zsh", "bash", "-bash", "sh", "fish", "dash", "login", "tmux", "screen", "nu", "tcsh"]
     static let browsers: Set<String> = ["Google Chrome", "Brave Browser", "Safari", "Firefox", "Arc", "Microsoft Edge", "Chromium",
                                         "Opera", "Opera GX", "Vivaldi", "Zen Browser", "Zen", "Dia", "Orion"]
-    static let agentApps: Set<String> = ["Devin", "Claude", "Cursor", "Windsurf", "Codex", "ChatGPT", "Kiro", "Trae"]
+    static let agentApps: Set<String> = ["Devin", "Claude", "Cursor", "Windsurf", "Codex", "ChatGPT", "Kiro", "Trae", "Antigravity"]
 
     /// Identity is the `id` only, so processes with different paths but the same group id merge.
     struct GroupKey: Hashable {

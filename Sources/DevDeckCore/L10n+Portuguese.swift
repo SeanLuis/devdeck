@@ -1722,5 +1722,17 @@ extension L10n {
         "Copias de repositorios que Codex clona para trabajar (git-…); borra las de más de 1 día": "Cópias de repositórios que o Codex clona para trabalhar (git-…); apaga as com mais de 1 dia",
         "Se crean solas": "São criadas sozinhas",
         "nada lo bastante antiguo": "nada antigo o bastante",
+        "Abre %@ en la carpeta de esta conversación": "Abre o %@ na pasta desta conversa",
+        "Conversación de Antigravity": "Conversa do Antigravity",
+        "Gemini CLI necesita iniciar sesión: abre Terminal, ejecuta “gemini” y entra con tu cuenta de Google.": "O Gemini CLI precisa de login: abra o Terminal, execute “gemini” e entre com sua conta do Google.",
+        "Modelo de Gemini CLI": "Modelo do Gemini CLI",
+        "Usa tu sesión de Gemini CLI. Sin API key.": "Usa sua sessão do Gemini CLI. Sem API key.",
+        "Antigravity — caché web": "Antigravity — cache web",
+        "Caché web de la app de Antigravity": "Cache web do app Antigravity",
+        "Antigravity — código compilado": "Antigravity — código compilado",
+        "Código que Antigravity compila al abrirse; lo vuelve a generar": "Código que o Antigravity compila ao abrir; ele gera de novo",
+        "Antigravity — actualización descargada": "Antigravity — atualização baixada",
+        "Versión nueva de Antigravity ya descargada, a la espera de instalarse": "Versão nova do Antigravity já baixada, esperando para ser instalada",
+        "Se descarga de nuevo": "É baixada de novo",
     ]
 }
