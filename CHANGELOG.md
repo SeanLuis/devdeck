@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.15
 
 - Agent worktrees: each one sits under its repository in Projects with the agent that made it and how it compares with main; merged ones can be removed with their branches, and their builds deleted without removing them. A reminder comes when merged ones pile up
 - Worktrees are found wherever the agents leave them: inside the repository, next to it (`../repo-feature`), and in the agents' own folders (`~/.codex/worktrees`, `~/.claude/worktrees`, `~/.gemini/worktrees`, `~/.cursor/worktrees`, Conductor). The checkup also looks in every repository an agent worked in, and lists worktree folders git no longer knows, unticked
