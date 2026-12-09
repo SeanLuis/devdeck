@@ -57,7 +57,10 @@ public enum XcodeAdvisor {
         // Decide: duplicates of the same device and version; the least used one can go.
         let groups = Dictionary(grouping: sims.filter(\.isAvailable)) { "\($0.name)|\($0.runtimeIdentifier)" }
         for (_, twins) in groups where twins.count > 1 {
-            let sorted = twins.sorted { ($0.lastUsedAt ?? .distantPast) > ($1.lastUsedAt ?? .distantPast) }
+            // The booted one is the one kept; among the rest, the most recently used.
+            let sorted = twins.sorted {
+                $0.isBooted != $1.isBooted ? $0.isBooted : ($0.lastUsedAt ?? .distantPast) > ($1.lastUsedAt ?? .distantPast)
+            }
             let spare = Array(sorted.dropFirst()).filter { !$0.isBooted }
             guard !spare.isEmpty else { continue }
             out.append(XcodeAdvice(id: "sims:dup:" + sorted[0].udid, level: .decide,

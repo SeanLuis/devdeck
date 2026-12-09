@@ -2,6 +2,7 @@
 
 ## 0.1.15
 
+- Xcode: among copies of the same simulator, the booted one is always the one kept, even when another copy was used more recently
 - Agent worktrees: each one sits under its repository in Projects with the agent that made it and how it compares with main; merged ones can be removed with their branches, and their builds deleted without removing them. A reminder comes when merged ones pile up
 - Worktrees are found wherever the agents leave them: inside the repository, next to it (`../repo-feature`), and in the agents' own folders (`~/.codex/worktrees`, `~/.claude/worktrees`, `~/.gemini/worktrees`, `~/.cursor/worktrees`, Conductor). The checkup also looks in every repository an agent worked in, and lists worktree folders git no longer knows, unticked
 - A worktree on a `claude/`, `codex/` or `gemini/` branch is labeled with that agent even when it is outside the agent's folder

@@ -113,9 +113,9 @@ struct XcodeAdviceTests {
         let runtimes = try #require(XcodeProbe.parseRuntimes(XcodeTests.runtimes))
         let idle = Simulator(udid: "C", name: "iPad", runtimeIdentifier: "com.apple.CoreSimulator.SimRuntime.iOS-27-0", state: "Shutdown", isAvailable: true,
                              dataPath: "/d", dataPathSize: 2 << 30, lastUsedAt: now.addingTimeInterval(-100 * 86400))
-        // A second "iPhone 18 Pro" on the same iOS, used less than the booted one.
+        // A second "iPhone 18 Pro" on the same iOS, used more recently than the booted one: the booted one is still kept.
         let twin = Simulator(udid: "D", name: "iPhone 18 Pro", runtimeIdentifier: "com.apple.CoreSimulator.SimRuntime.iOS-27-0", state: "Shutdown", isAvailable: true,
-                             dataPath: "/e", dataPathSize: 1 << 30, lastUsedAt: now.addingTimeInterval(-5 * 86400))
+                             dataPath: "/e", dataPathSize: 1 << 30, lastUsedAt: now.addingTimeInterval(-60))
         let old = now.addingTimeInterval(-60 * 86400)
         let folders = [
             XcodeFolder(path: "/x/DerivedData", label: "DerivedData", kind: .cache, note: "", regenerate: "", sizeBytes: 6 << 30,
@@ -142,7 +142,7 @@ struct XcodeAdviceTests {
         // Only the older symbols of iPhone16,2 go; iPhone14,5 has a single version.
         let oldSymbols = try #require(advice.first { $0.id == "support:old:iOS DeviceSupport" })
         #expect(oldSymbols.bytes == 6 << 30 && oldSymbols.actions.count == 1)
-        // The twin to delete is the one used less, never the booted one.
+        // The twin to delete is never the booted one.
         let dup = try #require(advice.first { $0.id == "sims:dup:A" })
         if case .deleteSimulator(let s) = dup.actions[0] { #expect(s.udid == "D") } else { Issue.record("expected a simulator") }
         // Safe comes first, keep last.
