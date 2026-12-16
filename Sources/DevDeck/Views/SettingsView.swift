@@ -239,6 +239,7 @@ struct SettingsView: View {
                                     .buttonStyle(.bordered)
                             }
                         }
+                        .fixedSize()
                     }
                     row(L("Avisos de alertas"), "") {
                         HStack {
@@ -252,11 +253,11 @@ struct SettingsView: View {
                     }
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L("Avisos en la isla")).font(.system(.callout).weight(.medium))
-                            Text(L("Cuáles pueden desplegar la isla de arriba. Apagar uno aquí no cambia las notificaciones de macOS ni el historial de alertas."))
+                            Text(L("Qué avisos llegan y dónde")).font(.system(.callout).weight(.medium))
+                            Text(L("Elige por tipo cuáles pueden desplegar la isla de arriba y cuáles llegan como notificación de macOS. Apagar uno no lo quita del historial de alertas."))
                                 .font(.caption).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
                         }
-                        IslandAlertsList()
+                        NoticeKindsList()
                     }
                     row(L("Avisar cuando un agente espera"), L("Cuando Claude Code termina un turno largo o se detiene a preguntar")) {
                         Toggle("", isOn: $model.settings.notifyAgentWaiting).labelsHidden().toggleStyle(.switch)
@@ -373,7 +374,6 @@ struct SettingsView: View {
                 }
             }
             .padding(28)
-            .frame(maxWidth: 860, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         }
@@ -446,8 +446,9 @@ struct SettingsView: View {
                     Text(subtitle).font(.caption).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: 360, alignment: .leading)
-            Spacer()
+            // Wide enough to use the window, short enough to read.
+            .frame(maxWidth: 640, alignment: .leading)
+            Spacer(minLength: 0)
             content()
         }
     }
@@ -543,51 +544,76 @@ struct OwnUsagePanel: View {
     }
 }
 
-/// The kinds of notice that may open the island, each with its own switch.
-private struct IslandAlertsList: View {
+/// The kinds of notice, each with a switch for the island and another for macOS notifications.
+private struct NoticeKindsList: View {
     @Environment(AppModel.self) private var model
+    private static let columnWidth: CGFloat = 56
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Spacer()
+                header(L("Isla"))
+                header("macOS")
+            }
+            .padding(.bottom, 4)
             Divider()
             item("cpu", L("Sistema"), L("Memoria, CPU, swap y servidores que se cierran"),
-                 $model.settings.islandAlerts.system)
+                 island: $model.settings.islandAlerts.system, macOS: $model.settings.systemAlerts.system)
             Divider().padding(.leading, 30)
             item("sparkles", L("Agentes"), L("Cuando esperan tu respuesta, terminan o piden algo"),
-                 $model.settings.islandAlerts.agents)
+                 island: $model.settings.islandAlerts.agents, macOS: $model.settings.systemAlerts.agents)
             Divider().padding(.leading, 30)
             item("person.2", L("Cuentas"), L("Cambios de cuenta y límites que se reinician"),
-                 $model.settings.islandAlerts.accounts)
+                 island: $model.settings.islandAlerts.accounts, macOS: $model.settings.systemAlerts.accounts)
             Divider().padding(.leading, 30)
             item("chart.pie", L("Presupuestos"), L("Cuando uno llega al 80 % o se supera"),
-                 $model.settings.islandAlerts.budgets)
+                 island: $model.settings.islandAlerts.budgets, macOS: $model.settings.systemAlerts.budgets)
             Divider().padding(.leading, 30)
+            // DevDeck's own notices never become macOS notifications.
             item("arrow.down.circle", "DevDeck", L("Versiones nuevas y modo juego"),
-                 $model.settings.islandAlerts.app)
+                 island: $model.settings.islandAlerts.app, macOS: nil)
             Divider()
         }
     }
 
-    private func item(_ symbol: String, _ title: String, _ detail: String, _ isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
+    private func header(_ title: String) -> some View {
+        Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondaryText)
+            .frame(width: Self.columnWidth, alignment: .trailing)
+    }
+
+    private func item(_ symbol: String, _ title: String, _ detail: String, island: Binding<Bool>, macOS: Binding<Bool>?) -> some View {
+        let isOn = island.wrappedValue || macOS?.wrappedValue == true
+        return HStack(spacing: 0) {
             // Plain symbols, like the sidebar's.
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isOn.wrappedValue ? Theme.secondaryText : Theme.tertiaryText)
+                .foregroundStyle(isOn ? Theme.secondaryText : Theme.tertiaryText)
                 .frame(width: 18)
+                .padding(.trailing, 12)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 13, weight: .medium))
                 Text(detail).font(.system(size: 11)).foregroundStyle(Theme.secondaryText).lineLimit(1)
             }
             Spacer(minLength: 12)
             // Same size and right edge as the other switches in Settings.
-            Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch)
+            Toggle("", isOn: island).labelsHidden().toggleStyle(.switch)
+                .accessibilityLabel(title + ", " + L("Isla"))
+                .frame(width: Self.columnWidth, alignment: .trailing)
+            Group {
+                if let macOS {
+                    Toggle("", isOn: macOS).labelsHidden().toggleStyle(.switch)
+                        .accessibilityLabel(title + ", macOS")
+                        .disabled(!model.notificationsAllowed || !model.settings.notificationsEnabled)
+                } else {
+                    Text("—").foregroundStyle(Theme.tertiaryText).accessibilityHidden(true)
+                }
+            }
+            .frame(width: Self.columnWidth, alignment: .trailing)
         }
         .padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .onTapGesture { isOn.wrappedValue.toggle() }
-        .animation(.easeOut(duration: 0.15), value: isOn.wrappedValue)
+        .animation(.easeOut(duration: 0.15), value: isOn)
     }
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Settings → Notifications: each kind of notice (system, agents, accounts, budgets) has a switch for the island and another for macOS notifications. One kept out of macOS that would only have been shown there goes to the island instead
+- Settings uses the whole width of the window, like the other sections
+
 ## 0.1.15
 
 - Xcode: among copies of the same simulator, the booted one is always the one kept, even when another copy was used more recently

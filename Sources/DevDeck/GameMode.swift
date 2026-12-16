@@ -185,7 +185,7 @@ struct GameSettingsPanel: View {
                     Text(L("Deja la Mac para el juego: pausa lo que elijas sin cerrarlo, silencia avisos y esconde la isla. Al salir, todo sigue donde estaba."))
                         .font(.caption).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: 420, alignment: .leading)
+                .frame(maxWidth: 640, alignment: .leading)
                 Spacer()
                 Button(model.gameMode ? L("Salir del modo juego") : L("Activar ahora")) {
                     if model.gameMode { model.exitGameMode() } else { model.enterGameMode() }
@@ -261,7 +261,7 @@ struct GameSettingsPanel: View {
                 Text(title).font(.system(.callout).weight(.medium))
                 if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true) }
             }
-            .frame(maxWidth: 420, alignment: .leading)
+            .frame(maxWidth: 640, alignment: .leading)
             Spacer()
             content()
         }

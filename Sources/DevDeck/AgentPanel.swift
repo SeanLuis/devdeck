@@ -125,7 +125,7 @@ extension AppModel {
                 let body = folder.isEmpty ? message : folder + " — " + message
                 pushAlert(AlertEvent(title: title, message: body, severity: .info))
                 presentAlert(.agents, title: title, body: body, severity: .info)
-                notify(.agents, title: title, body: body, severity: .info)
+                notify(.agents, title: title, body: body, severity: .info, alsoOnIsland: true)
             } else if event.event != "Notification" {
                 hookWaiting[event.sessionID] = nil
             }
@@ -155,7 +155,7 @@ extension AppModel {
         for request in AgentRequests.pending(base: base) where shownRequests.insert(request.id).inserted {
             let text = describe(request)
             pushAlert(AlertEvent(title: text.title, message: text.body, severity: .info))
-            notify(.agents, title: text.title, body: text.body, severity: .info)
+            notify(.agents, title: text.title, body: text.body, severity: .info, alsoOnIsland: true)
             presentAlert(.agents, title: text.title, body: text.body, severity: .warning, actionLabel: L("Aprobar"), seconds: AgentRequests.patience - 10,
                          action: { [weak self] in Task { await self?.run(request) } },
                          onDismiss: { AgentRequests.answer(AgentRequestResult(id: request.id, approved: false, done: false, detail: "The person refused."), base: base) })
@@ -266,7 +266,7 @@ extension AppModel {
             let body = L("%@ — trabajó %@", place.isEmpty ? "Claude Code" : place, Fmt.duration(since: Date().addingTimeInterval(-event.worked)))
             pushAlert(AlertEvent(title: title, message: body, severity: .info))
             presentAlert(.agents, title: title, body: body, severity: .info)
-            notify(.agents, title: title, body: body, severity: .info)
+            notify(.agents, title: title, body: body, severity: .info, alsoOnIsland: true)
         }
     }
 
@@ -327,7 +327,7 @@ extension AppModel {
             let body = L("%@ vuelve a tener límite disponible.", name)
             pushAlert(AlertEvent(title: title, message: body, severity: .info))
             presentAlert(.accounts, title: title, body: body, severity: .info, seconds: 12)
-            notify(.accounts, title: title, body: body, severity: .info, force: true)
+            notify(.accounts, title: title, body: body, severity: .info, force: true, alsoOnIsland: true)
         }
         if due.waiting != settings.resetNotices {
             settings.resetNotices = due.waiting
@@ -372,7 +372,7 @@ extension AppModel {
                 let body = L("Cambio automático a %@ (%d%% usado).", to, Int(room.rounded()))
                 pushAlert(AlertEvent(title: title, message: body, severity: .info))
                 presentAlert(.accounts, title: title, body: body, severity: .info, seconds: 12)
-                notify(.accounts, title: title, body: body, severity: .info)
+                notify(.accounts, title: title, body: body, severity: .info, alsoOnIsland: true)
             }
             return
         }
@@ -670,7 +670,7 @@ extension AppModel {
             let severity: AlertSeverity = firing.level >= 100 ? .warning : .info
             pushAlert(AlertEvent(title: title, message: message, severity: severity))
             presentAlert(.budgets, title: title, body: message, severity: severity)
-            notify(.budgets, title: title, body: message, severity: severity)
+            notify(.budgets, title: title, body: message, severity: severity, alsoOnIsland: true)
         }
     }
 
