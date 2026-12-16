@@ -116,7 +116,7 @@ public struct MenuBarConfig: Codable, Hashable, Sendable {
     }
 }
 
-/// What a notice on the island is about, so the user can choose which kinds may open it.
+/// What a notice is about, so the user can choose which kinds may open the island and which may reach macOS.
 public enum IslandAlertKind: String, Sendable, CaseIterable {
     /// Memory, CPU, swap, processes that keep growing, dev servers that close, the copilot's diagnosis.
     case system
@@ -131,7 +131,7 @@ public enum IslandAlertKind: String, Sendable, CaseIterable {
     case always
 }
 
-/// Which kinds of notice may open the island. One turned off still reaches macOS notifications and the history.
+/// Which kinds of notice one place (the island, or macOS notifications) lets through. One turned off still reaches the history.
 public struct IslandAlertsConfig: Codable, Hashable, Sendable {
     public var system = true
     public var agents = true
@@ -200,6 +200,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var islandMode = "always"
     /// Which kinds of notice may open the island.
     public var islandAlerts = IslandAlertsConfig()
+    /// Which kinds may become a macOS notification. DevDeck's own notices (`app`) are only shown on the island.
+    public var systemAlerts = IslandAlertsConfig()
     /// App and agent icons: "color" | "mono" (desaturated) | "symbols" (no logos).
     public var iconStyle = "color"
     public var game = GameSettings()
@@ -242,6 +244,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         islandEnabled = try c.decodeIfPresent(Bool.self, forKey: .islandEnabled) ?? d.islandEnabled
         islandMode = try c.decodeIfPresent(String.self, forKey: .islandMode) ?? (islandEnabled ? "always" : "off")
         islandAlerts = try c.decodeIfPresent(IslandAlertsConfig.self, forKey: .islandAlerts) ?? d.islandAlerts
+        systemAlerts = try c.decodeIfPresent(IslandAlertsConfig.self, forKey: .systemAlerts) ?? d.systemAlerts
         deckTab = try c.decodeIfPresent(String.self, forKey: .deckTab) ?? d.deckTab
         iconStyle = try c.decodeIfPresent(String.self, forKey: .iconStyle) ?? d.iconStyle
         checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? d.checkForUpdates

@@ -879,11 +879,11 @@ struct CustomRecipeTests {
     }
 }
 
-@Suite("Island notices")
-struct IslandAlertsTests {
+@Suite("Notice kinds")
+struct NoticeKindsTests {
     @Test func settingsFromBeforeTheChoiceLetEveryKindThrough() throws {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"islandMode": "auto"}"#.utf8))
-        for kind in IslandAlertKind.allCases { #expect(settings.islandAlerts.allows(kind)) }
+        for kind in IslandAlertKind.allCases { #expect(settings.islandAlerts.allows(kind) && settings.systemAlerts.allows(kind)) }
     }
 
     @Test func aKindTurnedOffStaysOffAndTheUsersOwnActionIsAlwaysShown() throws {
@@ -893,5 +893,14 @@ struct IslandAlertsTests {
         #expect(!decoded.allows(.system))
         #expect(!decoded.allows(.agents))
         #expect(decoded.allows(.always))
+    }
+
+    @Test func theIslandAndMacOSAreChosenApart() throws {
+        var settings = AppSettings()
+        settings.systemAlerts.budgets = false
+        settings.islandAlerts.agents = false
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        #expect(!decoded.systemAlerts.allows(.budgets) && decoded.islandAlerts.allows(.budgets))
+        #expect(decoded.systemAlerts.allows(.agents) && !decoded.islandAlerts.allows(.agents))
     }
 }

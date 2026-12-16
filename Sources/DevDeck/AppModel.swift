@@ -665,7 +665,7 @@ final class AppModel {
                              self.deckTab = DeckTab.copilot.rawValue
                              self.deckOpen = true
                          })
-            if Notifier.shared.systemAllowed { notify(.system, title: firing.rule.name, body: firing.message, severity: firing.severity) }
+            if Notifier.shared.systemAllowed { notify(.system, title: firing.rule.name, body: firing.message, severity: firing.severity, alsoOnIsland: true) }
         } else {
             notify(.system, title: firing.rule.name, body: firing.message + (event.actionTaken.map { " — \($0)" } ?? ""), severity: firing.severity)
         }
@@ -688,10 +688,15 @@ final class AppModel {
         store.save(alerts, "alerts.json")
     }
 
-    /// `kind` decides whether it may open the island when macOS notifications are not allowed and it lands there instead.
-    func notify(_ kind: IslandAlertKind, title: String, body: String, severity: AlertSeverity = .warning, force: Bool = false) {
+    /// `kind` is what it is about: the user chooses in Settings → Notifications which kinds may reach macOS.
+    /// One kept out of macOS goes to the island (if it may open it), unless the caller already shows it there: `alsoOnIsland`.
+    func notify(_ kind: IslandAlertKind, title: String, body: String, severity: AlertSeverity = .warning, force: Bool = false, alsoOnIsland: Bool = false) {
         guard !headless, settings.notificationsEnabled || force else { return }
         if gameMode && settings.game.quietAlerts && severity != .critical && !force { return }
+        if Notifier.shared.systemAllowed, !settings.systemAlerts.allows(kind) {
+            if !alsoOnIsland { presentAlert(kind, title: title, body: body, severity: severity) }
+            return
+        }
         Notifier.shared.post(kind, title: title, body: body, severity: severity)
     }
 
