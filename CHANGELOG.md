@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.16
 
 - Settings → Notifications: each kind of notice (system, agents, accounts, budgets) has a switch for the island and another for macOS notifications. One kept out of macOS that would only have been shown there goes to the island instead
 - Settings uses the whole width of the window, like the other sections
