@@ -557,8 +557,9 @@ struct TimelineTests {
         #expect(CheckupRules.remedy(forCPUHogOf: .project, hasServices: true) == .restart)
         #expect(CheckupRules.remedy(forCPUHogOf: .project, hasServices: false) == .none)
         #expect(CheckupRules.remedy(forCPUHogOf: .headless, hasServices: false) == .close)
-        #expect(CheckupRules.remedy(forCPUHogOf: .app, hasServices: false) == .none)
-        #expect(CheckupRules.remedy(forCPUHogOf: .browser, hasServices: false) == .none)
+        #expect(CheckupRules.remedy(forCPUHogOf: .app, hasServices: false) == .quit)
+        #expect(CheckupRules.remedy(forCPUHogOf: .browser, hasServices: false) == .quit)
+        #expect(CheckupRules.remedy(forCPUHogOf: .docker, hasServices: false) == .none)
         #expect(!CheckupGroup.cpu.isDisk)
     }
 

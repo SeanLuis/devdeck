@@ -16,6 +16,8 @@ struct CheckupItem: Identifiable {
         case restartLeak(groupID: String)
         /// Closes every process of a group that keeps the CPU busy.
         case closeGroup(groupID: String)
+        /// Asks an app or a browser to quit, as ⌘Q does: it may ask to save first, and it is never forced.
+        case quitApp(groupID: String)
         /// Shown so the user knows; there is nothing safe DevDeck can do about it from here.
         case none
     }
@@ -158,7 +160,7 @@ extension CheckupGroup {
         case .leftovers: return L("Siguen abiertos aunque su agente ya terminó. Los que escuchan en un puerto no se marcan.")
         case .swap: return L("macOS solo devuelve esa memoria si la app o el servidor se cierra o se reinicia.")
         case .leaks: return L("Si es un servidor tuyo, reiniciarlo la devuelve.")
-        case .cpu: return L("Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se puede reiniciar y un proceso suelto cerrar; nada se marca solo, porque puede estar trabajando de verdad.")
+        case .cpu: return L("Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se reinicia, un proceso suelto se cierra y a una app se le pide cerrar como con ⌘Q, así que puede preguntarte si guardar. Nada se marca solo, porque puede estar trabajando de verdad.")
         }
     }
 
@@ -383,6 +385,7 @@ extension AppModel {
                 switch remedy {
                 case .restart: action = .restartLeak(groupID: hog.id); note = L("Se reinicia")
                 case .close where group != nil: action = .closeGroup(groupID: hog.id); note = L("Se cierra")
+                case .quit where group != nil: action = .quitApp(groupID: hog.id); note = L("Se le pide cerrar, como ⌘Q")
                 default: action = .none; note = L("Ciérralo tú cuando puedas")
                 }
                 items.append(CheckupItem(id: "cpu:" + hog.id, group: .cpu, title: hog.name,
@@ -467,6 +470,12 @@ extension AppModel {
                 guard let group = snapshot.group(id) else { mark(item.id, .skipped(L("ya no está abierto"))); continue }
                 await kill(group: group)
                 mark(item.id, .done(0))
+            case .quitApp(let id):
+                guard let group = snapshot.group(id) else { mark(item.id, .skipped(L("ya no está abierto"))); continue }
+                let result = await quitApps(of: group)
+                if result.asked == 0 { mark(item.id, .skipped(L("no es una app que se pueda cerrar desde aquí"))) }
+                else if result.stillOpen > 0 { mark(item.id, .skipped(L("sigue abierta: puede estar preguntando si guardar"))) }
+                else { mark(item.id, .done(0)) }
             case .none:
                 mark(item.id, .skipped(L("solo informativo")))
             }
@@ -682,7 +691,7 @@ private struct CheckupCleaningRow: View {
 
     private var reason: String? {
         switch row.status {
-        case .running: return L("borrando…")
+        case .running: return row.group == .cpu ? L("cerrando…") : L("borrando…")
         case .skipped(let why): return L("Sin tocar: %@", why)
         case .failed(let why): return why
         default: return nil

@@ -1,13 +1,18 @@
 // Generated from the Spanish source strings. Key = Spanish text, value = Portuguese.
 extension L10n {
     static let portuguese: [String: String] = [
+        "Se le pide cerrar, como ⌘Q": "Recebe o pedido de fechar, como ⌘Q",
+        "no es una app que se pueda cerrar desde aquí": "não é um app que dê para fechar daqui",
+        "sigue abierta: puede estar preguntando si guardar": "continua aberto: pode estar perguntando se quer salvar",
+        "cerrando…": "fechando…",
+        "Pidiendo a %@ que se cierre…": "Pedindo para %@ fechar…",
         "%@%% CPU": "%@%% CPU",
         "%@%% de media durante %@, pico de %@%%": "%@%% em média durante %@, pico de %@%%",
         "%d marcado": "%d marcado",
         "%d marcados": "%d marcados",
         "%d proceso": "%d processo",
         "CPU ocupada sin descanso": "CPU ocupada sem descanso",
-        "Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se puede reiniciar y un proceso suelto cerrar; nada se marca solo, porque puede estar trabajando de verdad.": "Processos com a CPU alta por mais de 20 minutos seguidos: aquecem o Mac e gastam bateria. Um servidor seu pode ser reiniciado e um processo solto fechado; nada é marcado sozinho, porque pode estar trabalhando de verdade.",
+        "Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se reinicia, un proceso suelto se cierra y a una app se le pide cerrar como con ⌘Q, así que puede preguntarte si guardar. Nada se marca solo, porque puede estar trabajando de verdad.": "Processos com a CPU alta por mais de 20 minutos seguidos: aquecem o Mac e gastam bateria. Um servidor seu é reiniciado, um processo solto é fechado e um app recebe o pedido de fechar como com ⌘Q, então pode perguntar se você quer salvar. Nada é marcado sozinho, porque pode estar trabalhando de verdade.",
         "la más alta, de media": "a mais alta, em média",
         "Se cierra": "É fechado",
         "ya no está abierto": "já não está aberto",

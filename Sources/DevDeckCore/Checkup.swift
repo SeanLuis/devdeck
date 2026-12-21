@@ -42,7 +42,9 @@ public enum CPUHogRemedy: Equatable, Sendable {
     case restart
     /// A headless browser or a loose process: closing it loses nothing of yours.
     case close
-    /// An app, a browser, Docker: shown so you know; you close it yourself, where your work is.
+    /// An app or a browser: asked to quit the way ⌘Q does, so it can ask to save first. Never forced.
+    case quit
+    /// Docker, or a project with no server DevDeck can restart: shown so you know; you close it yourself.
     case none
 }
 
@@ -86,6 +88,7 @@ public enum CheckupRules {
         switch kind {
         case .project: return hasServices ? .restart : .none
         case .headless, .other: return .close
+        case .app, .browser: return .quit
         default: return .none
         }
     }
