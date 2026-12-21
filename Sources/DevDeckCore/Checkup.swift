@@ -24,14 +24,26 @@ public enum CheckupGroup: String, CaseIterable, Sendable, Codable {
     case swap
     /// Processes whose memory only grows.
     case leaks
+    /// Processes kept busy on the CPU for a long while: they heat the Mac and drain the battery.
+    case cpu
 
     /// Disk groups count toward the disk total; the rest toward memory.
     public var isDisk: Bool {
         switch self {
         case .toolCaches, .projectBuilds, .dependencies, .history, .docker, .xcode, .abandoned, .worktrees: return true
-        case .leftovers, .swap, .leaks: return false
+        case .leftovers, .swap, .leaks, .cpu: return false
         }
     }
+}
+
+/// What the checkup offers for a process that keeps the CPU busy. Never ticked: it may be doing real work.
+public enum CPUHogRemedy: Equatable, Sendable {
+    /// A dev server of a project: restarting it usually ends a watcher or a loop that got stuck.
+    case restart
+    /// A headless browser or a loose process: closing it loses nothing of yours.
+    case close
+    /// An app, a browser, Docker: shown so you know; you close it yourself, where your work is.
+    case none
 }
 
 /// What starts ticked. Only what is generated again without losing work and that nothing is using right now.
@@ -68,6 +80,15 @@ public enum CheckupRules {
 
     /// Enough merged worktrees on disk to be worth a reminder.
     public static func worthReminding(count: Int, bytes: UInt64) -> Bool { count >= 3 || bytes >= 500 << 20 }
+
+    /// What to do about a process busy on the CPU, by what kind of process it is.
+    public static func remedy(forCPUHogOf kind: GroupKind?, hasServices: Bool) -> CPUHogRemedy {
+        switch kind {
+        case .project: return hasServices ? .restart : .none
+        case .headless, .other: return .close
+        default: return .none
+        }
+    }
 
     /// A leftover listening on a port may still be serving someone: it is shown, not ticked.
     public static func preselected(_ leftover: AgentLeftover) -> Bool { leftover.ports.isEmpty }

@@ -1,6 +1,16 @@
 // Generated from the Spanish source strings. Key = Spanish text, value = English.
 extension L10n {
     static let english: [String: String] = [
+        "%@%% CPU": "%@%% CPU",
+        "%@%% de media durante %@, pico de %@%%": "%@%% on average for %@, peak %@%%",
+        "%d marcado": "%d ticked",
+        "%d marcados": "%d ticked",
+        "%d proceso": "%d process",
+        "CPU ocupada sin descanso": "CPU busy without a break",
+        "Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se puede reiniciar y un proceso suelto cerrar; nada se marca solo, porque puede estar trabajando de verdad.": "Processes with high CPU for more than 20 minutes straight: they heat the Mac and drain the battery. A server of yours can be restarted and a loose process closed; nothing is ticked on its own, because it may be doing real work.",
+        "la más alta, de media": "the highest, on average",
+        "Se cierra": "Closes",
+        "ya no está abierto": "no longer open",
         " (%@ forzados)": " (%@ forced)",
         "%@ (%@) se cerró y no fue DevDeck. Puedes volver a arrancarlo desde Proyectos.": "%@ (%@) quit, and it wasn't DevDeck. You can start it again from Projects.",
         "%@ (%@) se cerró. Lo cerró el vigilante de RAM: %@": "%@ (%@) quit. The RAM watchdog closed it: %@",

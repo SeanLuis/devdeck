@@ -14,6 +14,8 @@ struct CheckupItem: Identifiable {
         case removeFolder(String)
         case swap(SwapReliefOption)
         case restartLeak(groupID: String)
+        /// Closes every process of a group that keeps the CPU busy.
+        case closeGroup(groupID: String)
         /// Shown so the user knows; there is nothing safe DevDeck can do about it from here.
         case none
     }
@@ -27,8 +29,12 @@ struct CheckupItem: Identifiable {
     var note: String?
     let preselected: Bool
     let action: Action
+    /// For the CPU group: the average CPU it has held, in % of one core. It gives back no bytes.
+    var cpuPercent: Int? = nil
 
     var selectable: Bool { if case .none = action { return false } else { return true } }
+    /// What the row shows on the right: the size, or the CPU for a busy process.
+    var figure: String { cpuPercent.map { L("%@%% CPU", "\($0)") } ?? Fmt.bytes(bytes) }
 }
 
 /// "Clean what is ticked" as it goes: every chosen item with what happened to it, and what came back so far.
@@ -127,6 +133,7 @@ extension CheckupGroup {
         case .leftovers: return L("Procesos que dejaron los agentes")
         case .swap: return L("Swap retenido")
         case .leaks: return L("Memoria que solo crece")
+        case .cpu: return L("CPU ocupada sin descanso")
         }
     }
 
@@ -151,6 +158,7 @@ extension CheckupGroup {
         case .leftovers: return L("Siguen abiertos aunque su agente ya terminó. Los que escuchan en un puerto no se marcan.")
         case .swap: return L("macOS solo devuelve esa memoria si la app o el servidor se cierra o se reinicia.")
         case .leaks: return L("Si es un servidor tuyo, reiniciarlo la devuelve.")
+        case .cpu: return L("Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se puede reiniciar y un proceso suelto cerrar; nada se marca solo, porque puede estar trabajando de verdad.")
         }
     }
 
@@ -167,6 +175,7 @@ extension CheckupGroup {
         case .leftovers: return "terminal"
         case .swap: return "memorychip"
         case .leaks: return "chart.line.uptrend.xyaxis"
+        case .cpu: return "cpu"
         }
     }
 }
@@ -363,8 +372,26 @@ extension AppModel {
                                      bytes: UInt64(leak.toMB) << 20, note: restartable ? L("Se reinicia") : L("Ciérralo tú cuando puedas"),
                                      preselected: false, action: restartable ? .restartLeak(groupID: leak.id) : .none))
         }
-        // Nothing to get back, nothing to show.
-        return items.filter { $0.bytes > 0 }
+        if wanted(.cpu) {
+            let cutoff = Int(Date().timeIntervalSince1970 / 60) - 120
+            for hog in TimelineAnalysis.cpuHogs(timeline.filter { $0.minute >= cutoff }) {
+                let group = snapshot.group(hog.id)
+                guard group?.killable ?? true else { continue }
+                let remedy = CheckupRules.remedy(forCPUHogOf: group?.kind ?? GroupKind(rawValue: hog.kind), hasServices: !(group?.services.isEmpty ?? true))
+                let action: CheckupItem.Action
+                let note: String
+                switch remedy {
+                case .restart: action = .restartLeak(groupID: hog.id); note = L("Se reinicia")
+                case .close where group != nil: action = .closeGroup(groupID: hog.id); note = L("Se cierra")
+                default: action = .none; note = L("Ciérralo tú cuando puedas")
+                }
+                items.append(CheckupItem(id: "cpu:" + hog.id, group: .cpu, title: hog.name,
+                                         detail: L("%@%% de media durante %@, pico de %@%%", "\(hog.averageCPU)", Fmt.duration(since: Date().addingTimeInterval(-Double(hog.minutes * 60))), "\(hog.peakCPU)"),
+                                         bytes: 0, note: note, preselected: false, action: action, cpuPercent: hog.averageCPU))
+            }
+        }
+        // Nothing to get back, nothing to show; a process busy on the CPU gives back no bytes but is still worth showing.
+        return items.filter { $0.bytes > 0 || $0.cpuPercent != nil }
     }
 
     /// Asks the cleaning in progress to stop after the item it is on.
@@ -436,6 +463,10 @@ extension AppModel {
             case .restartLeak(let id):
                 if let group = snapshot.group(id) { for service in group.services { await restart(service: service, in: group) } }
                 mark(item.id, .done(item.bytes))
+            case .closeGroup(let id):
+                guard let group = snapshot.group(id) else { mark(item.id, .skipped(L("ya no está abierto"))); continue }
+                await kill(group: group)
+                mark(item.id, .done(0))
             case .none:
                 mark(item.id, .skipped(L("solo informativo")))
             }
@@ -543,7 +574,8 @@ struct CheckupConfirmSheet: View {
                                 Image(systemName: group.symbol).font(.system(size: 12)).foregroundStyle(Theme.secondaryText).frame(width: 16)
                                 Text(group.title).font(.system(size: 13, weight: .semibold))
                                 Spacer()
-                                Text(Fmt.bytes(items.reduce(0) { $0 + $1.bytes })).font(.system(size: 12, weight: .medium).monospacedDigit())
+                                Text(group == .cpu ? plural(items.count, "%d proceso", "%d procesos") : Fmt.bytes(items.reduce(0) { $0 + $1.bytes }))
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
                             }
                             Text(group.explanation).font(.system(size: 11))
                                 .foregroundStyle(group.recoverable ? Theme.secondaryText : Theme.warning)
@@ -556,7 +588,7 @@ struct CheckupConfirmSheet: View {
                                         if let note = item.note {
                                             Text(note).font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).lineLimit(1)
                                         }
-                                        Text(Fmt.bytes(item.bytes)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                                        Text(item.figure).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.secondaryText)
                                             .frame(width: 70, alignment: .trailing)
                                     }
                                     .padding(.vertical, 4)
@@ -575,7 +607,7 @@ struct CheckupConfirmSheet: View {
                     .font(.system(size: 11)).foregroundStyle(Theme.secondaryText)
                 Spacer()
                 Button(L("Cancelar"), action: cancel).keyboardShortcut(.cancelAction)
-                Button(L("Limpiar %@", Fmt.bytes(disk + memory)), action: confirm)
+                Button(disk + memory > 0 ? L("Limpiar %@", Fmt.bytes(disk + memory)) : L("Aplicar"), action: confirm)
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
             .padding(16)
@@ -658,6 +690,7 @@ private struct CheckupCleaningRow: View {
     }
 
     private var figure: String {
+        if row.group == .cpu { return isDone ? "✓" : "" }
         if case .done(let bytes) = row.status { return "−" + Fmt.bytes(bytes) }
         return Fmt.bytes(row.bytes)
     }
@@ -740,7 +773,7 @@ private struct CheckupGroupGrid: View {
         let shown = CheckupGroup.allCases.filter { group in
             guard group != .xcode || model.xcodeAvailable else { return false }
             let live = model.liveCheckup(group)
-            return live.state != .done || live.bytes > 0
+            return live.state != .done || live.bytes > 0 || live.count > 0
         }
         CardGrid(minimum: 200, uniform: true) {
             ForEach(shown, id: \.self) { group in card(group) }
@@ -775,7 +808,8 @@ private struct CheckupGroupGrid: View {
             }
             Spacer(minLength: 0)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(measured ? Fmt.bytes(live.bytes) : "—")
+                Text(group == .cpu ? (live.count > 0 ? "\(model.checkupItems.filter { $0.group == .cpu }.compactMap(\.cpuPercent).max() ?? 0)%" : "—")
+                                   : measured ? Fmt.bytes(live.bytes) : "—")
                     .font(.system(size: 22, weight: .semibold).monospacedDigit()).contentTransition(.numericText())
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if live.count > 0 {
@@ -784,8 +818,10 @@ private struct CheckupGroupGrid: View {
             }
             Group {
                 if model.checkupRunning {
-                    Text(live.state == .pending ? L("en espera") : live.state == .measuring ? L("midiendo…") : group.isDisk ? L("disco") : L("memoria"))
+                    Text(live.state == .pending ? L("en espera") : live.state == .measuring ? L("midiendo…") : group == .cpu ? "CPU" : group.isDisk ? L("disco") : L("memoria"))
                         .foregroundStyle(Theme.tertiaryText)
+                } else if group == .cpu {
+                    Text(ticked.isEmpty ? L("la más alta, de media") : plural(ticked.count, "%d marcado", "%d marcados")).foregroundStyle(Theme.secondaryText)
                 } else if tickedBytes > 0 {
                     Text(L("%@ marcado", Fmt.bytes(tickedBytes))).foregroundStyle(Theme.secondaryText)
                 } else {
@@ -827,7 +863,7 @@ extension AppModel {
         case .xcode:
             let items = checkupItems.filter { $0.group == .xcode }
             return (items.reduce(0) { $0 + $1.bytes }, items.count, checkupStep < 3 ? .pending : checkupStep == 3 ? .measuring : .done)
-        case .leftovers, .swap, .leaks:
+        case .leftovers, .swap, .leaks, .cpu:
             return (0, 0, checkupStep < 4 ? .pending : .measuring)
         }
     }
@@ -913,7 +949,7 @@ private struct CheckupGroupDetail: View {
             if let note = item.note {
                 Text(note).font(.system(size: 11)).foregroundStyle(item.preselected ? Theme.secondaryText : Theme.warning).lineLimit(1)
             }
-            Text(Fmt.bytes(item.bytes)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.secondaryText)
+            Text(item.figure).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.secondaryText)
                 .frame(width: 72, alignment: .trailing)
         }
         .frame(minHeight: 43)
