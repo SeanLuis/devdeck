@@ -31,8 +31,14 @@ public struct TimelinePoint: Codable, Hashable, Sendable, Identifiable {
         self.cpu = cpu; self.pressure = pressure; self.sources = sources
     }
 
+    /// CPU (% of one core) from which a source is kept in the minute even when it is not among the biggest by memory.
+    public static let busyCPU = 20.0
+
     public static func make(snapshot: Snapshot, system: SystemSample, top: Int = 14) -> TimelinePoint {
-        let sources = snapshot.groups.filter { $0.kind != .system }.prefix(top).map {
+        // The biggest by memory, plus anything busy on the CPU however little memory it holds: the checkup looks for both.
+        let others = snapshot.groups.filter { $0.kind != .system }
+        let picked = Array(others.prefix(top)) + others.dropFirst(top).filter { $0.cpuPercent >= busyCPU }
+        let sources = picked.map {
             Source(id: $0.id, name: $0.name, kind: $0.kind.rawValue, memMB: Int(Fmt.mb($0.memoryBytes)), cpu: Int($0.cpuPercent))
         }
         return TimelinePoint(minute: Int(system.time.timeIntervalSince1970 / 60), memPercent: (system.memPercent * 10).rounded() / 10,
@@ -116,6 +122,18 @@ public struct MemoryLeak: Hashable, Sendable, Identifiable {
     public var perHourMB: Int { hours > 0 ? Int(Double(growthMB) / hours) : 0 }
 }
 
+/// A process kept busy on the CPU for a long stretch: a watcher in a loop, a server stuck, a forgotten tab or build.
+public struct CPUHog: Hashable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let kind: String
+    /// Average CPU over the stretch, in % of one core (200 = two cores full).
+    public let averageCPU: Int
+    public let peakCPU: Int
+    /// How long it has been busy without a break, in minutes.
+    public let minutes: Int
+}
+
 /// A moment worth looking at: memory at the limit or swap jumping, and who grew right before.
 public struct TimelineMoment: Hashable, Sendable, Identifiable {
     public enum Reason: String, Sendable { case pressure, memory, swap }
@@ -157,6 +175,39 @@ public enum TimelineAnalysis {
             found.append(MemoryLeak(id: id, name: last.name, kind: last.kind, fromMB: start, toMB: end, hours: hours))
         }
         return found.sorted { $0.growthMB > $1.growthMB }
+    }
+
+    /// Sources whose CPU stayed at `minPercent` or more for the last `minMinutes` minutes or longer, the busiest first.
+    /// A source must be busy in nearly every minute of its recent stretch: one that peaks during a build and rests is just working.
+    /// Agents are left out: an agent at work is meant to use the CPU.
+    public static func cpuHogs(_ points: [TimelinePoint], minMinutes: Int = 20, minPercent: Int = 40) -> [CPUHog] {
+        guard let lastMinute = points.last?.minute else { return [] }
+        var series: [String: [(minute: Int, cpu: Int, name: String, kind: String)]] = [:]
+        for point in points { for source in point.sources { series[source.id, default: []].append((point.minute, source.cpu, source.name, source.kind)) } }
+        var found: [CPUHog] = []
+        for (id, values) in series {
+            guard let last = values.last, last.kind != GroupKind.agent.rawValue, last.kind != GroupKind.system.rawValue,
+                  lastMinute - last.minute <= 2 else { continue }
+            // Walk back from now while it stays busy, forgiving a quiet minute now and then (at most one in ten).
+            var stretch: [Int] = []
+            var quiet = 0
+            var previous = last.minute
+            for value in values.reversed() {
+                if previous - value.minute > 3 { break }
+                previous = value.minute
+                if value.cpu >= minPercent { stretch.append(value.cpu); continue }
+                quiet += 1
+                if quiet * 10 > stretch.count + 1 { break }
+                stretch.append(value.cpu)
+            }
+            // Quiet minutes at the oldest end of the stretch do not count toward it.
+            while let oldest = stretch.last, oldest < minPercent { stretch.removeLast() }
+            let span = stretch.count
+            guard span >= minMinutes else { continue }
+            let average = stretch.reduce(0, +) / span
+            found.append(CPUHog(id: id, name: last.name, kind: last.kind, averageCPU: average, peakCPU: stretch.max() ?? average, minutes: span))
+        }
+        return found.sorted { ($0.averageCPU, $0.minutes) > ($1.averageCPU, $1.minutes) }
     }
 
     /// Minutes where memory hit the limit or swap jumped, merged when they are close, newest first.

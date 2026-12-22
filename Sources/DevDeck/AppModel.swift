@@ -768,6 +768,20 @@ final class AppModel {
         pushAlert(AlertEvent(title: L("Cerrado manualmente"), message: group.name, severity: .info, groupID: group.id))
     }
 
+    /// Asks the apps of a group to quit the way ⌘Q does: each can ask to save first, and nothing is forced.
+    /// Returns how many apps were asked and how many are still open after `wait` seconds (one asking to save, say).
+    func quitApps(of group: ProcessGroup, wait: TimeInterval = 6) async -> (asked: Int, stillOpen: Int) {
+        let apps = NSWorkspace.shared.runningApplications.filter { group.pids.contains($0.processIdentifier) && $0.processIdentifier != getpid() }
+        guard !apps.isEmpty else { return (0, 0) }
+        show(L("Pidiendo a %@ que se cierre…", group.name))
+        for app in apps { app.terminate() }
+        let deadline = Date().addingTimeInterval(wait)
+        while Date() < deadline, apps.contains(where: { !$0.isTerminated }) { try? await Task.sleep(nanoseconds: 300_000_000) }
+        let open = apps.filter { !$0.isTerminated }.count
+        if open == 0 { pushAlert(AlertEvent(title: L("Cerrado manualmente"), message: group.name, severity: .info, groupID: group.id)) }
+        return (apps.count, open)
+    }
+
     func kill(pid: Int32) async {
         busyPids.insert(pid)
         defer { busyPids.remove(pid) }

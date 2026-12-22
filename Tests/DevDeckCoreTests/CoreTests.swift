@@ -530,6 +530,39 @@ struct TimelineTests {
         #expect(TimelineAnalysis.leaks(Array(points.prefix(20))).isEmpty)
     }
 
+    private func cpuPoint(_ minute: Int, _ sources: [(String, String, Int)]) -> TimelinePoint {
+        TimelinePoint(minute: minute, memPercent: 60, memUsedMB: 20_000, swapMB: 0, cpu: 30, pressure: 1,
+                      sources: sources.map { TimelinePoint.Source(id: $0.0, name: $0.0, kind: $0.1, memMB: 300, cpu: $0.2) })
+    }
+
+    @Test func findsWhatKeepsTheCPUBusy() {
+        var points: [TimelinePoint] = []
+        for minute in 0..<60 {
+            points.append(cpuPoint(minute, [
+                ("watcher", "project", minute == 40 ? 5 : 95),        // busy all along, one quiet minute forgiven
+                ("builder", "project", minute % 10 < 3 ? 300 : 2),   // bursts, then rests
+                ("claude", "agent", 80),                              // an agent at work is left out
+                ("late", "other", minute >= 50 ? 100 : 1),            // busy, but only for ten minutes
+                ("gone", "headless", minute < 40 ? 100 : 0),          // was busy, quiet now
+            ]))
+        }
+        let hogs = TimelineAnalysis.cpuHogs(points)
+        #expect(hogs.map(\.id) == ["watcher"])
+        #expect((hogs.first?.minutes ?? 0) >= 50)
+        #expect((hogs.first?.averageCPU ?? 0) >= 85)
+        #expect(TimelineAnalysis.cpuHogs(Array(points.prefix(10))).isEmpty)
+    }
+
+    @Test func offersARemedyByKind() {
+        #expect(CheckupRules.remedy(forCPUHogOf: .project, hasServices: true) == .restart)
+        #expect(CheckupRules.remedy(forCPUHogOf: .project, hasServices: false) == .none)
+        #expect(CheckupRules.remedy(forCPUHogOf: .headless, hasServices: false) == .close)
+        #expect(CheckupRules.remedy(forCPUHogOf: .app, hasServices: false) == .quit)
+        #expect(CheckupRules.remedy(forCPUHogOf: .browser, hasServices: false) == .quit)
+        #expect(CheckupRules.remedy(forCPUHogOf: .docker, hasServices: false) == .none)
+        #expect(!CheckupGroup.cpu.isDisk)
+    }
+
     @Test func marksMomentsAndNamesTheCulprit() {
         var points: [TimelinePoint] = []
         for minute in 0..<120 {

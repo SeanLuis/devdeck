@@ -1,6 +1,21 @@
 // Generated from the Spanish source strings. Key = Spanish text, value = English.
 extension L10n {
     static let english: [String: String] = [
+        "Se le pide cerrar, como ⌘Q": "Asked to quit, like ⌘Q",
+        "no es una app que se pueda cerrar desde aquí": "not an app that can be quit from here",
+        "sigue abierta: puede estar preguntando si guardar": "still open: it may be asking whether to save",
+        "cerrando…": "closing…",
+        "Pidiendo a %@ que se cierre…": "Asking %@ to quit…",
+        "%@%% CPU": "%@%% CPU",
+        "%@%% de media durante %@, pico de %@%%": "%@%% on average for %@, peak %@%%",
+        "%d marcado": "%d ticked",
+        "%d marcados": "%d ticked",
+        "%d proceso": "%d process",
+        "CPU ocupada sin descanso": "CPU busy without a break",
+        "Procesos con la CPU alta durante más de 20 minutos seguidos: calientan el Mac y gastan batería. Un servidor tuyo se reinicia, un proceso suelto se cierra y a una app se le pide cerrar como con ⌘Q, así que puede preguntarte si guardar. Nada se marca solo, porque puede estar trabajando de verdad.": "Processes with high CPU for more than 20 minutes straight: they heat the Mac and drain the battery. A server of yours is restarted, a loose process is closed, and an app is asked to quit as with ⌘Q, so it can ask you to save. Nothing is ticked on its own, because it may be doing real work.",
+        "la más alta, de media": "the highest, on average",
+        "Se cierra": "Closes",
+        "ya no está abierto": "no longer open",
         " (%@ forzados)": " (%@ forced)",
         "%@ (%@) se cerró y no fue DevDeck. Puedes volver a arrancarlo desde Proyectos.": "%@ (%@) quit, and it wasn't DevDeck. You can start it again from Projects.",
         "%@ (%@) se cerró. Lo cerró el vigilante de RAM: %@": "%@ (%@) quit. The RAM watchdog closed it: %@",
